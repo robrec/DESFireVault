@@ -1,0 +1,27 @@
+[package]
+name = "desfirevault"
+description = "Store seeds and passphrases password-encrypted on MIFARE DESFire cards and implants"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "desfirevault"
+path = "src/main.rs"
+
+[dependencies]
+desfire.workspace = true
+pm3.workspace = true
+vault.workspace = true
+fido2.workspace = true
+observers.workspace = true
+netguard.workspace = true
+sshagent.workspace = true
+zeroize = "1"
+rpassword = "7"
+getrandom = "0.3"
+hex.workspace = true
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }

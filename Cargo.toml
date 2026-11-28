@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/desfire", "crates/pm3", "crates/fido2", "crates/vault", "crates/cli", "crates/gui", "crates/observers", "crates/netguard", "crates/sshagent"]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+desfire = { path = "crates/desfire" }
+pm3 = { path = "crates/pm3" }
+vault = { path = "crates/vault" }
+fido2 = { path = "crates/fido2" }
+observers = { path = "crates/observers" }
+netguard = { path = "crates/netguard" }
+sshagent = { path = "crates/sshagent" }
+thiserror = "2"
+hex = "0.4"
+
+[profile.release]
+# Smaller, harder-to-misuse release binaries: abort on panic, strip symbols.
+panic = "abort"
+strip = true
+lto = true
+codegen-units = 1
+
+# Argon2 with 256 MiB is unbearably slow without optimisation; keep the KDF
+# fast in debug builds too.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# firmware_updater - build the Proxmark3 firmware from a local proxmark3
+# checkout and flash it, so that the firmware matches what DESFireVault (and
+# the pm3 client from the same checkout) expects.
+#
+# Steps:
+#   1. find the proxmark3 checkout and the device
+#   2. check the build environment (delegates to configure_environment.sh)
+#   3. build bootrom, fullimage and client for the chosen PLATFORM
+#   4. pre-flash checks: Iceman bootloader, ModemManager
+#   5. flash (after confirmation) and verify with `hw version`
+#
+# Run with --help for options.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# --- defaults ---------------------------------------------------------------
+PM3_DIR="${PM3_DIR:-}"
+PORT="${PM3_PORT:-}"
+PLATFORM="${PM3_PLATFORM:-PM3GENERIC}"
+EASY_LEDS=true
+DO_PULL=false
+INSTALL_DEPS=false
+ENV_CHECK=true
+FLASH_BOOTROM=true
+DO_BUILD=true
+DO_FLASH=true
+ASSUME_YES=false
+JOBS="$(nproc 2>/dev/null || echo 2)"
+
+# --- output helpers -----------------------------------------------------------
+if [ -t 1 ]; then
+    C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YEL=$'\033[33m'; C_BLD=$'\033[1m'; C_OFF=$'\033[0m'
+else
+    C_RED=""; C_GRN=""; C_YEL=""; C_BLD=""; C_OFF=""
+fi
+step() { echo; echo "${C_BLD}==> $*${C_OFF}"; }
+info() { echo "    $*"; }
+ok()   { echo "    ${C_GRN}ok${C_OFF}  $*"; }
+warn() { echo "    ${C_YEL}!!${C_OFF}  $*"; }
+die()  { echo "${C_RED}error:${C_OFF} $*" >&2; exit 1; }
+
+confirm() {
+    # confirm "question" -> returns 0 on yes
+    $ASSUME_YES && return 0
+    local a
+    read -r -p "    $1 [y/N] " a
+    [[ "$a" =~ ^[yYjJ]$ ]]
+}
+
+usage() {
+    cat <<EOF
+Usage: scripts/firmware_updater [options]
+
+Builds the Proxmark3 firmware from a local proxmark3 checkout and flashes it.
+
+Options:
+  --pm3-dir DIR      proxmark3 checkout (default: \$PM3_DIR, ./proxmark3, ../proxmark3)
+  --port DEV         serial device (default: auto-detect via /dev/serial/by-id, else /dev/ttyACM0)
+  --platform NAME    PLATFORM for the build (default: PM3GENERIC = Proxmark3 Easy)
+  --no-easy-leds     do not set LED_ORDER=PM3EASY (only used with PM3GENERIC)
+  --pull             'git pull --ff-only' in the proxmark3 checkout first
+  --install-deps     let configure_environment.sh install missing packages (uses sudo)
+  --skip-env-check   do not run configure_environment.sh (if it reports a false failure)
+  --no-bootrom       flash only the main firmware (fullimage), not the bootloader
+  --build-only       build, but do not flash
+  --skip-build       flash the images that are already built
+  -j N               parallel build jobs (default: $JOBS)
+  -y, --yes          do not ask for confirmation
+  -h, --help         this text
+
+Environment: PM3_DIR, PM3_PORT, PM3_PLATFORM (same as the options).
+
+The script never changes card data. Flashing writes only to the Proxmark3.
+EOF
+}
+
+# --- arguments ----------------------------------------------------------------
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --pm3-dir)      shift; PM3_DIR="${1:?--pm3-dir needs a path}" ;;
+        --port)         shift; PORT="${1:?--port needs a device}" ;;
+        --platform)     shift; PLATFORM="${1:?--platform needs a name}" ;;
+        --no-easy-leds) EASY_LEDS=false ;;
+        --pull)         DO_PULL=true ;;
+        --install-deps) INSTALL_DEPS=true ;;
+        --skip-env-check) ENV_CHECK=false ;;
+        --no-bootrom)   FLASH_BOOTROM=false ;;
+        --build-only)   DO_FLASH=false ;;
+        --skip-build)   DO_BUILD=false ;;
+        -j)             shift; JOBS="${1:?-j needs a number}" ;;
+        -y|--yes)       ASSUME_YES=true ;;
+        -h|--help)      usage; exit 0 ;;
+        *)              usage >&2; die "unknown option: $1" ;;
+    esac
+    shift
+done
+
+# --- 1. locate checkout and device ------------------------------------------------
+step "Locating proxmark3 checkout"
+if [ -z "$PM3_DIR" ]; then
+    for cand in "$REPO_DIR/proxmark3" "$REPO_DIR/../proxmark3"; do
+        if [ -f "$cand/Makefile" ] && [ -d "$cand/armsrc" ]; then PM3_DIR="$cand"; break; fi
+    done
+fi
+[ -n "$PM3_DIR" ] || die "no proxmark3 checkout found; use --pm3-dir or set PM3_DIR"
+PM3_DIR="$(cd "$PM3_DIR" && pwd)"
+[ -f "$PM3_DIR/Makefile" ] && [ -d "$PM3_DIR/armsrc" ] || die "$PM3_DIR is not a proxmark3 checkout"
+ok "$PM3_DIR"
+if git -C "$PM3_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    if $DO_PULL; then
+        info "pulling latest changes ..."
+        git -C "$PM3_DIR" pull --ff-only
+    fi
+    info "commit: $(git -C "$PM3_DIR" log -1 --format='%h %ci %s')"
+    if [ -n "$(git -C "$PM3_DIR" status --porcelain --untracked-files=no)" ]; then
+        warn "checkout has uncommitted changes; the firmware will contain them"
+    fi
+fi
+
+MAKE_ARGS=("PLATFORM=$PLATFORM")
+if [ "$PLATFORM" = "PM3GENERIC" ] && $EASY_LEDS; then
+    MAKE_ARGS+=("LED_ORDER=PM3EASY")
+fi
+info "build: ${MAKE_ARGS[*]}"
+
+CLIENT="$PM3_DIR/client/proxmark3"
+BOOTIMAGE="$PM3_DIR/bootrom/obj/bootrom.elf"
+FULLIMAGE="$PM3_DIR/armsrc/obj/fullimage.elf"
+
+# --- 2. build environment --------------------------------------------------------
+if $DO_BUILD; then
+    step "Checking build environment"
+    info "note: a warning about a missing Makefile.platform can be ignored,"
+    info "      this script passes PLATFORM=$PLATFORM to make itself."
+    ce_args=(--no-venv)
+    $INSTALL_DEPS && ce_args+=(--install)
+    $ASSUME_YES && $INSTALL_DEPS && ce_args+=(--yes)
+    if ! $ENV_CHECK; then
+        warn "skipped (--skip-env-check); make will fail later if something is really missing"
+    elif [ -x "$PM3_DIR/configure_environment.sh" ]; then
+        if ! "$PM3_DIR/configure_environment.sh" "${ce_args[@]}"; then
+            die "build environment incomplete. Re-run with --install-deps, or install the packages listed above."
+        fi
+    else
+        command -v arm-none-eabi-gcc >/dev/null || die "arm-none-eabi-gcc not found (ARM toolchain missing)"
+        warn "configure_environment.sh not found, only checked the ARM toolchain"
+    fi
+
+    # --- 3. build ------------------------------------------------------------------
+    step "Building bootrom, fullimage and client (-j $JOBS)"
+    make -C "$PM3_DIR" -j "$JOBS" "${MAKE_ARGS[@]}" bootrom fullimage client
+    ok "build finished"
+fi
+
+[ -x "$CLIENT" ]    || die "client not built: $CLIENT"
+[ -f "$FULLIMAGE" ] || die "firmware not built: $FULLIMAGE"
+if $FLASH_BOOTROM; then [ -f "$BOOTIMAGE" ] || die "bootrom not built: $BOOTIMAGE"; fi
+
+$DO_FLASH || { echo; ok "build only, nothing flashed"; exit 0; }
+
+# --- 4. pre-flash checks -----------------------------------------------------------
+step "Checking device"
+BYID=""
+if [ -z "$PORT" ]; then
+    for l in /dev/serial/by-id/*proxmark3*; do
+        [ -e "$l" ] || continue
+        BYID="$l"; PORT="$(readlink -f "$l")"; break
+    done
+    [ -n "$PORT" ] || PORT=/dev/ttyACM0
+else
+    for l in /dev/serial/by-id/*; do
+        [ -e "$l" ] && [ "$(readlink -f "$l")" = "$(readlink -f "$PORT")" ] && BYID="$l"
+    done
+fi
+[ -c "$PORT" ] || die "no device at $PORT (is the Proxmark3 plugged in?)"
+[ -r "$PORT" ] && [ -w "$PORT" ] || die "no access to $PORT; add yourself to the 'dialout' group and log in again"
+ok "device $PORT ${BYID:+(${BYID##*/})}"
+
+if $FLASH_BOOTROM; then
+    case "$BYID" in
+        *iceman*) ok "Iceman bootloader detected, flashing over USB is supported" ;;
+        *)
+            warn "could not confirm an Iceman bootloader on this device."
+            warn "With an old bootloader, flash the bootrom on its own first:"
+            warn "  $PM3_DIR/pm3-flash-bootrom"
+            warn "See $PM3_DIR/doc/md/Installation_Instructions/Troubleshooting.md"
+            confirm "Continue anyway?" || die "aborted"
+            ;;
+    esac
+fi
+
+# ModemManager probes new serial devices by sending AT commands. If it does
+# that while the Proxmark3 re-enumerates during flashing, the flash fails;
+# during a bootloader flash that can need a JTAG adapter to recover.
+# The udev rule alone is not reliable (ModemManager may ignore it in strict
+# filter mode), so we stop ModemManager for the duration of the flash.
+MM_STOPPED=false
+restart_mm() {
+    if $MM_STOPPED; then
+        echo
+        info "restarting ModemManager ..."
+        sudo systemctl start ModemManager || warn "could not restart ModemManager: sudo systemctl start ModemManager"
+    fi
+}
+trap restart_mm EXIT
+
+if ! udevadm info -q property -n "$PORT" 2>/dev/null | grep -q '^ID_MM_DEVICE_IGNORE=1'; then
+    warn "Proxmark3 udev rule not installed (tells ModemManager to leave the device alone)"
+    if confirm "Install it now (sudo make udev)?"; then
+        make -C "$PM3_DIR" udev SUDO=sudo
+        sleep 2
+        ok "udev rule installed"
+    fi
+fi
+
+if systemctl is-active --quiet ModemManager 2>/dev/null; then
+    warn "ModemManager is running. It can interfere with flashing."
+    if confirm "Stop ModemManager while flashing (sudo systemctl stop, restarted afterwards)?"; then
+        sudo systemctl stop ModemManager
+        MM_STOPPED=true
+        ok "ModemManager stopped"
+    elif $FLASH_BOOTROM; then
+        die "refusing to flash the bootloader while ModemManager is running (use --no-bootrom or stop it)"
+    else
+        confirm "Flash the fullimage anyway (not recommended)?" || die "aborted"
+    fi
+else
+    ok "ModemManager not running"
+fi
+
+# --- 5. flash and verify -------------------------------------------------------------
+step "Flashing"
+info "bootrom  : $($FLASH_BOOTROM && echo "$BOOTIMAGE" || echo "(skipped)")"
+info "fullimage: $FULLIMAGE"
+echo
+info "${C_YEL}Do not unplug the Proxmark3 while it is being flashed.${C_OFF}"
+confirm "Flash $PORT now?" || die "aborted, nothing flashed"
+
+FLASH_ARGS=(--port "$PORT" --flash)
+$FLASH_BOOTROM && FLASH_ARGS+=(--unlock-bootloader --image "$BOOTIMAGE")
+FLASH_ARGS+=(--image "$FULLIMAGE")
+"$CLIENT" "${FLASH_ARGS[@]}"
+
+step "Verifying"
+info "waiting for the device to come back ..."
+for _ in $(seq 1 30); do
+    [ -c "$PORT" ] && break
+    sleep 1
+done
+[ -c "$PORT" ] || die "device did not re-appear at $PORT"
+sleep 2
+"$CLIENT" "$PORT" --incognito -c "hw version" || die "verification failed"
+echo
+ok "firmware updated. Check: cargo run -p desfirevault -- probe"

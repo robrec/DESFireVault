@@ -1,0 +1,1502 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# German catalogue of DESFireVault (QML texts and messages from Rust).
+#
+# Format: an "en:" line, the matching "de:" line, blank lines between pairs.
+# "\n" is a line break. QML placeholders are %1, %2, ...; Rust messages use
+# "{}" for each value, filled in the same order (the values are translated
+# as well if the catalogue knows them). `cargo test -p desfirevault-gui`
+# checks that every QML text has a translation and the placeholders match.
+
+# ---- AddEntryPage --------------------------------------------------------
+en: Add secret
+de: Geheimnis hinzufügen
+
+en: BIP39 seed
+de: BIP39-Seed
+
+en: 12–24 recovery words of a crypto wallet
+de: 12–24 Wiederherstellungswörter einer Krypto-Wallet
+
+en: BIP39 passphrase
+de: BIP39-Passphrase
+
+en: The optional "25th word" (safer stored apart from the seed)
+de: Das optionale „25. Wort“ (sicherer getrennt vom Seed aufbewahrt)
+
+en: Password / text
+de: Passwort / Text
+
+en: A passphrase, password, PIN or note
+de: Eine Passphrase, ein Passwort, eine PIN oder Notiz
+
+en: SSH private key
+de: Privater SSH-Schlüssel
+
+en: OpenSSH key, pasted as text
+de: OpenSSH-Schlüssel, als Text eingefügt
+
+en: "%1" is not a BIP39 word.
+de: „%1“ ist kein BIP39-Wort.
+
+en: Keep typing - several words match.
+de: Weitertippen – mehrere Wörter passen.
+
+en: Give the entry a name.
+de: Geben Sie dem Eintrag einen Namen.
+
+en: The two entries are not the same.
+de: Die beiden Eingaben stimmen nicht überein.
+
+en: Wrong. Compare the words with your paper backup and correct them.
+de: Falsch. Vergleichen Sie die Wörter mit Ihrer Papiersicherung und korrigieren Sie sie.
+
+en: Name:
+de: Name:
+
+en: e.g. Ledger cold wallet
+de: z. B. Ledger Cold Wallet
+
+en: Words:
+de: Wörter:
+
+en: none yet
+de: noch keine
+
+en: %1 words
+de: %1 Wörter
+
+en: Word %1:
+de: Wort %1:
+
+en: type 3–4 letters, Enter to take it
+de: 3–4 Buchstaben tippen, Enter übernimmt
+
+en: Secret:
+de: Geheimnis:
+
+en: Repeat:
+de: Wiederholen:
+
+en: Private key:
+de: Privater Schlüssel:
+
+en: Question %1 of %2: which word is at position %3?
+de: Frage %1 von %2: Welches Wort steht an Position %3?
+
+en: Answer from your paper backup, not from memory.
+de: Antworten Sie anhand Ihrer Papiersicherung, nicht aus dem Gedächtnis.
+
+en: Writing to the card and reading it back …
+de: Schreibe auf die Karte und lese zur Kontrolle zurück …
+
+en: Back
+de: Zurück
+
+en: Check and continue
+de: Prüfen und weiter
+
+en: Save to card
+de: Auf Karte speichern
+
+# ---- CardSettingsPage ----------------------------------------------------
+en: Card settings
+de: Karteneinstellungen
+
+en: These settings affect the whole card %1, not only the vault. They are all off unless you switch them on. You alone are responsible for the PICC master key – DESFireVault does not store it and cannot recover it.
+de: Diese Einstellungen betreffen die ganze Karte %1, nicht nur den Tresor. Alle sind aus, solange Sie sie nicht einschalten. Für den PICC-Masterkey sind allein Sie verantwortlich – DESFireVault speichert ihn nicht und kann ihn nicht wiederherstellen.
+
+en: PICC master key
+de: PICC-Masterkey
+
+en: Current key: unknown
+de: Aktueller Schlüssel: unbekannt
+
+en: Current key: %1 – the factory type. On a card never changed it is publicly known (16 zero bytes).
+de: Aktueller Schlüssel: %1 – der Typ ab Werk. Auf einer nie geänderten Karte ist er öffentlich bekannt (16 Nullbytes).
+
+en: Current key: %1 – changed by you.
+de: Aktueller Schlüssel: %1 – von Ihnen geändert.
+
+en: Nobody without your key can format the card or delete applications – including your vault – through the card level. Reading the vault still needs your vault password or key either way.
+de: Ohne Ihren Schlüssel kann niemand die Karte formatieren oder über die Kartenebene Anwendungen löschen – auch nicht Ihren Tresor. Zum Lesen des Tresors braucht es so oder so Ihr Tresor-Passwort oder Ihren Key.
+
+en: If you lose this key, the card can never be formatted or reset again. On a card that is annoying, on an implant it is permanent.
+de: Geht dieser Schlüssel verloren, lässt sich die Karte nie mehr formatieren oder zurücksetzen. Bei einer Karte ist das ärgerlich, bei einem Implantat endgültig.
+
+en: The key is not derived from your vault password, so a forgotten password does not also lock the card. Write it down and keep it apart from the card.
+de: Der Schlüssel wird nicht aus Ihrem Tresor-Passwort abgeleitet – ein vergessenes Passwort sperrt also nicht auch die Karte. Schreiben Sie ihn auf und bewahren Sie ihn getrennt von der Karte auf.
+
+en: Change PICC master key …
+de: PICC-Masterkey ändern …
+
+en: Directory and applications
+de: Verzeichnis und Anwendungen
+
+en: Hide the application list (only with the PICC key)
+de: Anwendungsliste verbergen (nur mit dem PICC-Key sichtbar)
+
+en: Hidden: nobody with a reader can see which applications – e.g. that a vault – are on the card.
+de: Verborgen: Niemand mit einem Lesegerät sieht, welche Anwendungen – etwa ein Tresor – auf der Karte sind.
+
+en: Other tools that list applications then need your PICC key.
+de: Andere Programme, die Anwendungen auflisten, brauchen dann Ihren PICC-Key.
+
+en: Other programs may create their own applications
+de: Andere Programme dürfen eigene Anwendungen anlegen
+
+en: On: the card or implant stays usable for other applications without sharing your PICC key. Deleting an application always needs its own key or yours.
+de: An: Karte oder Implantat bleiben für andere Anwendungen nutzbar, ohne Ihren PICC-Key weiterzugeben. Zum Löschen einer Anwendung braucht es immer deren eigenen Schlüssel oder Ihren.
+
+en: Off: anything new on the card needs your PICC key – also setting up a vault here.
+de: Aus: Alles Neue auf der Karte braucht Ihren PICC-Key – auch das Einrichten eines Tresors.
+
+en: Apply …
+de: Übernehmen …
+
+en: Random UID
+de: Zufällige UID
+
+en: This card already uses random UIDs.
+de: Diese Karte verwendet bereits zufällige UIDs.
+
+en: This card has a fixed UID: %1
+de: Diese Karte hat eine feste UID: %1
+
+en: The card answers every reader with a new random ID and can no longer be recognised or tracked by its UID.
+de: Die Karte antwortet jedem Lesegerät mit einer neuen Zufalls-ID und lässt sich nicht mehr über ihre UID erkennen oder verfolgen.
+
+en: Systems that identify you by the UID – many door locks, time clocks, phone shortcuts – no longer recognise the card or implant.
+de: Systeme, die Sie an der UID erkennen – viele Türschlösser, Zeiterfassungen, Handy-Kurzbefehle – erkennen Karte oder Implantat nicht mehr.
+
+en: CANNOT BE UNDONE – not by the PICC key, not by formatting.
+de: NICHT RÜCKGÄNGIG ZU MACHEN – weder mit dem PICC-Key noch durch Formatieren.
+
+en: Switch to random UID permanently …
+de: Dauerhaft auf zufällige UID umstellen …
+
+en: Format card
+de: Karte formatieren
+
+en: Frees the whole memory again (memory of deleted applications only comes back this way).
+de: Gibt den ganzen Speicher wieder frei (Speicher gelöschter Anwendungen kommt nur so zurück).
+
+en: Deletes ALL applications on the card, including any vault. Secrets stored only there are lost.
+de: Löscht ALLE Anwendungen auf der Karte, auch jeden Tresor. Nur dort gespeicherte Geheimnisse sind verloren.
+
+en: The PICC master key and the settings above stay as they are.
+de: Der PICC-Masterkey und die Einstellungen oben bleiben unverändert.
+
+en: Format card …
+de: Karte formatieren …
+
+en: Change PICC master key
+de: PICC-Masterkey ändern
+
+en: Change card settings
+de: Karteneinstellungen ändern
+
+en: Random UID – permanent
+de: Zufällige UID – dauerhaft
+
+en: Format
+de: Formatieren
+
+en: Do it
+de: Ausführen
+
+en: Current PICC master key (32 hex digits)
+de: Aktueller PICC-Masterkey (32 Hex-Ziffern)
+
+en: Current PICC master key (16 or 32 hex digits)
+de: Aktueller PICC-Masterkey (16 oder 32 Hex-Ziffern)
+
+en: A card in factory state has a DES key of 16 zero bytes (NXP data sheet): type 32 zeros if it was never changed. DESFireVault never tries it on its own.
+de: Eine Karte im Werkszustand hat einen DES-Schlüssel aus 16 Nullbytes (NXP-Datenblatt): Tippen Sie 32 Nullen, wenn er nie geändert wurde. DESFireVault probiert ihn nie von selbst.
+
+en: Generate a random AES key (recommended)
+de: Zufälligen AES-Schlüssel erzeugen (empfohlen)
+
+en: Enter my own AES key
+de: Eigenen AES-Schlüssel eingeben
+
+en: Generate key
+de: Schlüssel erzeugen
+
+en: Write this key down now – it is shown only here.
+de: Schreiben Sie diesen Schlüssel jetzt auf – er wird nur hier angezeigt.
+
+en: Type the new key back from your note
+de: Neuen Schlüssel von Ihrer Notiz abtippen
+
+en: New AES key (32 hex digits)
+de: Neuer AES-Schlüssel (32 Hex-Ziffern)
+
+en: Repeat
+de: Wiederholen
+
+en: To confirm, type %1:
+de: Zur Bestätigung %1 eintippen:
+
+# ---- EntriesPage / RevealDialog ------------------------------------------
+en: Vault
+de: Tresor
+
+en: Lock
+de: Sperren
+
+en: Show
+de: Anzeigen
+
+en: Remove
+de: Entfernen
+
+en: The vault is empty
+de: Der Tresor ist leer
+
+en: Add your first secret: a BIP39 seed, a passphrase, a password or an SSH key.
+de: Fügen Sie Ihr erstes Geheimnis hinzu: einen BIP39-Seed, eine Passphrase, ein Passwort oder einen SSH-Schlüssel.
+
+en: Remove entry?
+de: Eintrag entfernen?
+
+en: "%1" will be removed from the card. This cannot be undone.
+de: „%1“ wird von der Karte entfernt. Das lässt sich nicht rückgängig machen.
+
+en: Secret
+de: Geheimnis
+
+en: Make sure nobody is watching your screen. Hides in %1 s.
+de: Achten Sie darauf, dass niemand auf Ihren Bildschirm schaut. Wird in %1 s ausgeblendet.
+
+# ---- InfoPage ------------------------------------------------------------
+en: Card information
+de: Karteninformation
+
+en: Refresh
+de: Aktualisieren
+
+en: unknown
+de: unbekannt
+
+en: Reading the card …
+de: Lese die Karte …
+
+en: Card
+de: Karte
+
+en: Type:
+de: Typ:
+
+en: UID:
+de: UID:
+
+en:   (random – changes on every tap)
+de:   (zufällig – ändert sich bei jedem Auflegen)
+
+en:   (fixed)
+de:   (fest)
+
+en: Originality:
+de: Echtheit:
+
+en: Hardware / software:
+de: Hardware / Software:
+
+en: Certification:
+de: Zertifizierung:
+
+en: Produced:
+de: Hergestellt:
+
+en: %1, batch %2
+de: %1, Charge %2
+
+en: Memory
+de: Speicher
+
+en: Total:
+de: Gesamt:
+
+en: Free:
+de: Frei:
+
+en: Used:
+de: Belegt:
+
+en: Memory of deleted applications only comes back with a format (card settings).
+de: Speicher gelöschter Anwendungen kommt nur durch Formatieren zurück (Karteneinstellungen).
+
+en: Card level
+de: Kartenebene
+
+en: PICC master key:
+de: PICC-Masterkey:
+
+en: hidden
+de: verborgen
+
+en:   (factory type – publicly known if never changed)
+de:   (Typ ab Werk – öffentlich bekannt, falls nie geändert)
+
+en: Applications listable:
+de: Anwendungen auflistbar:
+
+en: by anyone
+de: von allen
+
+en: only with the PICC key
+de: nur mit dem PICC-Key
+
+en: no
+de: nein
+
+en: Free app creation:
+de: Freies Anlegen von Anwendungen:
+
+en: allowed
+de: erlaubt
+
+en: Settings changeable:
+de: Einstellungen änderbar:
+
+en: yes
+de: ja
+
+en: no (frozen)
+de: nein (eingefroren)
+
+en: Applications:
+de: Anwendungen:
+
+en: hidden (needs the PICC key)
+de: verborgen (braucht den PICC-Key)
+
+en: none
+de: keine
+
+en: Radio
+de: Funk
+
+en: Frame size (FSC):
+de: Rahmengröße (FSC):
+
+en: ATS:
+de: ATS:
+
+en: Features of this card generation
+de: Funktionen dieser Kartengeneration
+
+en: ✓ the card has it · ✗ not on this generation · "used" = DESFireVault makes use of it
+de: ✓ die Karte hat es · ✗ nicht in dieser Generation · „genutzt“ = DESFireVault verwendet es
+
+en: used
+de: genutzt
+
+# ---- Main ----------------------------------------------------------------
+en: Vault settings
+de: Tresor-Einstellungen
+
+en: Lock vault
+de: Tresor sperren
+
+en: Touch your security key
+de: Berühren Sie Ihren Security-Key
+
+en: Working with the card …
+de: Arbeite mit der Karte …
+
+en: Its light blinks - touch the gold contact.
+de: Sein Licht blinkt – berühren Sie den goldenen Kontakt.
+
+en: Keep the card on the reader.
+de: Lassen Sie die Karte auf dem Lesegerät.
+
+en: DESFireVault - unlocked
+de: DESFireVault – entsperrt
+
+en: DESFireVault
+de: DESFireVault
+
+en: Quit
+de: Beenden
+
+# ---- SetupPage -----------------------------------------------------------
+en: New vault
+de: Neuer Tresor
+
+en: %1 %2 - %3. Choose how this vault will be opened. Using more than one way protects you against losing one.
+de: %1 %2 – %3. Wählen Sie, wie dieser Tresor geöffnet wird. Mehr als ein Weg schützt Sie davor, einen zu verlieren.
+
+en: Security key:
+de: Security-Key:
+
+en: FIDO2 key on USB (e.g. YubiKey)
+de: FIDO2-Key per USB (z. B. YubiKey)
+
+en: Plug in the security key.
+de: Stecken Sie den Security-Key ein.
+
+en: Also ask for the key's PIN on every unlock
+de: Bei jedem Entsperren zusätzlich die PIN des Keys abfragen
+
+en: Key PIN:
+de: Key-PIN:
+
+en: Needed once to register the key
+de: Einmal nötig, um den Key zu registrieren
+
+en: Password:
+de: Passwort:
+
+en: Open with a password
+de: Mit einem Passwort öffnen
+
+en: At least 8 characters, 12 or more recommended
+de: Mindestens 8 Zeichen, 12 oder mehr empfohlen
+
+en: Too short
+de: Zu kurz
+
+en: Not the same
+de: Nicht gleich
+
+en: Weak: short passwords can be guessed by someone who has the card. Use 12 characters or more, or combine it with a second method (two-factor).
+de: Schwach: Kurze Passwörter kann erraten, wer die Karte hat. Nehmen Sie 12 Zeichen oder mehr, oder kombinieren Sie es mit einer zweiten Methode (Zwei-Faktor).
+
+en: Recovery key:
+de: Recovery-Key:
+
+en: Create a recovery key (recommended)
+de: Recovery-Key erstellen (empfohlen)
+
+en: Show recovery key …
+de: Recovery-Key anzeigen …
+
+en: ✓ Recovery key written down and checked
+de: ✓ Recovery-Key aufgeschrieben und geprüft
+
+en: Two-factor:
+de: Zwei-Faktor:
+
+en: Require two of these methods to open
+de: Zum Öffnen zwei dieser Methoden verlangen
+
+en: Choose at least two methods above to use two-factor.
+de: Wählen Sie oben mindestens zwei Methoden, um Zwei-Faktor zu nutzen.
+
+en: Any two open the vault, e.g. password + key, or recovery key + password. One alone is not enough - not even the recovery key.
+de: Zwei beliebige öffnen den Tresor, z. B. Passwort + Key oder Recovery-Key + Passwort. Eine allein reicht nicht – auch nicht der Recovery-Key.
+
+en: With only a security key, losing or resetting it loses the vault. Add a password or a recovery key.
+de: Mit nur einem Security-Key ist der Tresor verloren, wenn der Key verloren geht oder zurückgesetzt wird. Fügen Sie ein Passwort oder einen Recovery-Key hinzu.
+
+en: Create vault on this card
+de: Tresor auf dieser Karte anlegen
+
+en: Your recovery key
+de: Ihr Recovery-Key
+
+en: Write it down on paper now. It is shown only here. Whoever has it can open the vault - keep it apart from the card.
+de: Schreiben Sie ihn jetzt auf Papier. Er wird nur hier angezeigt. Wer ihn hat, kann den Tresor öffnen – bewahren Sie ihn getrennt von der Karte auf.
+
+en: Check: type group %1 of the key
+de: Kontrolle: Gruppe %1 des Schlüssels eintippen
+
+en: That is not group %1.
+de: Das ist nicht Gruppe %1.
+
+en: I wrote it down
+de: Ich habe ihn aufgeschrieben
+
+# ---- StatusPage ----------------------------------------------------------
+en: Connect the Proxmark3
+de: Proxmark3 anschließen
+
+en: Place your card or implant on the reader
+de: Legen Sie Ihre Karte oder Ihr Implantat auf das Lesegerät
+
+en: This is not a usable DESFire card
+de: Das ist keine nutzbare DESFire-Karte
+
+en: Unfinished vault setup on this card
+de: Unvollständige Tresor-Einrichtung auf dieser Karte
+
+en: Looking for a card …
+de: Suche eine Karte …
+
+en: DESFireVault talks to the card through a Proxmark3 on USB.
+de: DESFireVault spricht über einen Proxmark3 am USB mit der Karte.
+
+en: Keep it still on the HF antenna. Implants can need some searching for the right spot.
+de: Halten Sie sie ruhig auf der HF-Antenne. Bei Implantaten muss man die richtige Stelle manchmal etwas suchen.
+
+en: Card %1 answered, but not as a MIFARE DESFire EV1/EV2/EV3.
+de: Karte %1 hat geantwortet, aber nicht als MIFARE DESFire EV1/EV2/EV3.
+
+en: Setting up a vault was interrupted. Run `desfirevault init` to clean it up.
+de: Das Einrichten eines Tresors wurde unterbrochen. Räumen Sie mit `desfirevault init` auf.
+
+# ---- UnlockPage ----------------------------------------------------------
+en: Unlock vault
+de: Tresor entsperren
+
+en: Vault on %1
+de: Tresor auf %1
+
+en: Two-factor vault: give any two of your unlock methods (%1 of 2).
+de: Zwei-Faktor-Tresor: Geben Sie zwei beliebige Ihrer Entsperrmethoden an (%1 von 2).
+
+en: Unlock with security key
+de: Mit Security-Key entsperren
+
+en: Plug in your security key
+de: Stecken Sie Ihren Security-Key ein
+
+en: Use my security key (touch it when it blinks)
+de: Meinen Security-Key verwenden (berühren, wenn er blinkt)
+
+en: Security key: plug it in to use it
+de: Security-Key: zum Verwenden einstecken
+
+en: Security key PIN
+de: PIN des Security-Keys
+
+en: Vault password (second factor)
+de: Tresor-Passwort (zweiter Faktor)
+
+en: or
+de: oder
+
+en: Vault password
+de: Tresor-Passwort
+
+en: Unlock with password
+de: Mit Passwort entsperren
+
+en: Use recovery key …
+de: Recovery-Key verwenden …
+
+en: Unlock with recovery key
+de: Mit Recovery-Key entsperren
+
+en: Unlock
+de: Entsperren
+
+# ---- VaultSettingsPage ---------------------------------------------------
+en: Unlock methods
+de: Entsperrmethoden
+
+en: Any two of these methods open the vault.
+de: Zwei beliebige dieser Methoden öffnen den Tresor.
+
+en: Each method opens the vault on its own.
+de: Jede Methode öffnet den Tresor allein.
+
+en: More than one protects you against losing one. The names you give are stored encrypted in the vault.
+de: Mehrere schützen davor, eine zu verlieren. Die vergebenen Namen liegen verschlüsselt im Tresor.
+
+en: Rename
+de: Umbenennen
+
+en: Give this method a name, e.g. "YubiKey blue" or "paper in the safe"
+de: Dieser Methode einen Namen geben, z. B. „YubiKey blau“ oder „Papier im Safe“
+
+en: Remove this unlock method
+de: Diese Entsperrmethode entfernen
+
+en: A two-factor vault keeps at least two methods
+de: Ein Zwei-Faktor-Tresor behält mindestens zwei Methoden
+
+en: The last unlock method cannot be removed
+de: Die letzte Entsperrmethode lässt sich nicht entfernen
+
+en: Which key is this?
+de: Welcher Key ist das?
+
+en: Plug in one key and touch it: its entry lights up.
+de: Einen Key einstecken und berühren: sein Eintrag leuchtet auf.
+
+en: Plug in a security key first.
+de: Stecken Sie zuerst einen Security-Key ein.
+
+en: Key PIN
+de: Key-PIN
+
+en: Two-factor
+de: Zwei-Faktor
+
+en: ✓ On: any two of the methods above are needed to open the vault, e.g. password + key or recovery key + password. One alone - even the recovery key - is not enough.
+de: ✓ An: Zum Öffnen braucht es zwei beliebige der Methoden oben, z. B. Passwort + Key oder Recovery-Key + Passwort. Eine allein – selbst der Recovery-Key – reicht nicht.
+
+en: Off: each method above opens the vault on its own. With two-factor on, any two are needed - a stolen password or a lost key alone is then useless.
+de: Aus: Jede Methode oben öffnet den Tresor allein. Mit Zwei-Faktor braucht es zwei beliebige – ein gestohlenes Passwort oder ein verlorener Key allein nützt dann nichts.
+
+en: Switch two-factor off …
+de: Zwei-Faktor ausschalten …
+
+en: Switch two-factor on …
+de: Zwei-Faktor einschalten …
+
+en: Add a second method first (password, recovery key or another security key).
+de: Fügen Sie zuerst eine zweite Methode hinzu (Passwort, Recovery-Key oder weiteren Security-Key).
+
+en: Change password
+de: Passwort ändern
+
+en: Add a password
+de: Passwort hinzufügen
+
+en: New password (at least 8 characters, 12 or more recommended)
+de: Neues Passwort (mindestens 8 Zeichen, 12 oder mehr empfohlen)
+
+en: Short password. With two-factor on it is only one of two methods, but 12 characters or more are still better.
+de: Kurzes Passwort. Mit Zwei-Faktor ist es nur eine von zwei Methoden, aber 12 Zeichen oder mehr sind trotzdem besser.
+
+en: Weak: short passwords can be guessed by someone who has the card. Use 12 characters or more, or switch two-factor on.
+de: Schwach: Kurze Passwörter kann erraten, wer die Karte hat. Nehmen Sie 12 Zeichen oder mehr, oder schalten Sie Zwei-Faktor ein.
+
+en: Security keys set up as "key and password" keep the password they were registered with. To change that one, add the key again and remove the old entry.
+de: Als „Key und Passwort“ eingerichtete Security-Keys behalten das Passwort, mit dem sie registriert wurden. Um es zu ändern, fügen Sie den Key neu hinzu und entfernen den alten Eintrag.
+
+en: Add password
+de: Passwort hinzufügen
+
+en: Recovery key
+de: Recovery-Key
+
+en: ✓ This vault has a recovery key. To replace it, remove it above and create a new one.
+de: ✓ Dieser Tresor hat einen Recovery-Key. Zum Ersetzen oben entfernen und einen neuen erstellen.
+
+en: A 160-bit key you write down on paper. It opens the vault when the password is forgotten or the security key is lost.
+de: Ein 160-Bit-Schlüssel, den Sie auf Papier aufschreiben. Er öffnet den Tresor, wenn das Passwort vergessen oder der Security-Key verloren ist.
+
+en: Create recovery key …
+de: Recovery-Key erstellen …
+
+en: Add a security key
+de: Security-Key hinzufügen
+
+en: Register another FIDO2 key, e.g. a backup key kept in a safe place. Plug in only the key to add. Nothing is stored on the key itself.
+de: Registrieren Sie einen weiteren FIDO2-Key, z. B. einen Ersatz-Key an einem sicheren Ort. Stecken Sie nur den hinzuzufügenden Key ein. Auf dem Key selbst wird nichts gespeichert.
+
+en: Name, e.g. "YubiKey blue" or "backup key in the safe" (optional)
+de: Name, z. B. „YubiKey blau“ oder „Ersatz-Key im Safe“ (optional)
+
+en: Key PIN (needed once to register the key)
+de: Key-PIN (einmal nötig, um den Key zu registrieren)
+
+en: Register security key
+de: Security-Key registrieren
+
+en: Wipe vault
+de: Tresor löschen
+
+en: Overwrites the vault twice with zeros, destroys its keys and deletes it from the card. All entries are lost for good. The card's memory only comes back with a format (Card settings).
+de: Überschreibt den Tresor zweimal mit Nullen, vernichtet seine Schlüssel und löscht ihn von der Karte. Alle Einträge sind endgültig verloren. Der Speicher der Karte kommt nur durch Formatieren zurück (Karteneinstellungen).
+
+en: Wipe vault …
+de: Tresor löschen …
+
+en: Name this unlock method
+de: Entsperrmethode benennen
+
+en: Save
+de: Speichern
+
+en: e.g. YubiKey blue (empty: no name)
+de: z. B. YubiKey blau (leer: kein Name)
+
+en: Remove %1?
+de: %1 entfernen?
+
+en: Afterwards only security keys open the vault. If they are lost or reset, the vault is lost. Make sure you can still open it with what remains.
+de: Danach öffnen nur noch Security-Keys den Tresor. Gehen sie verloren oder werden zurückgesetzt, ist der Tresor verloren. Stellen Sie sicher, dass Sie ihn mit dem Rest noch öffnen können.
+
+en: It will no longer open the vault. Make sure you can still open it with the remaining methods.
+de: Sie öffnet den Tresor dann nicht mehr. Stellen Sie sicher, dass Sie ihn mit den übrigen Methoden noch öffnen können.
+
+en: Switch two-factor on
+de: Zwei-Faktor einschalten
+
+en: Switch two-factor off
+de: Zwei-Faktor ausschalten
+
+en: Switch on
+de: Einschalten
+
+en: Switch off
+de: Ausschalten
+
+en: Afterwards any two of your %1 unlock methods open the vault - one alone, even the recovery key, no longer does.
+de: Danach öffnen zwei beliebige Ihrer %1 Entsperrmethoden den Tresor – eine allein, selbst der Recovery-Key, nicht mehr.
+
+en: Afterwards each of your %1 unlock methods opens the vault on its own.
+de: Danach öffnet jede Ihrer %1 Entsperrmethoden den Tresor allein.
+
+en: Confirm with two of them. All methods stay - also those you do not enter here.
+de: Bestätigen Sie mit zwei davon. Alle Methoden bleiben – auch die, die Sie hier nicht eingeben.
+
+en: Recovery key XXXX-XXXX-…
+de: Recovery-Key XXXX-XXXX-…
+
+en: The plugged-in security key (touch it when it blinks)
+de: Der eingesteckte Security-Key (berühren, wenn er blinkt)
+
+en: Security key: plug it in to keep it
+de: Security-Key: zum Bestätigen einstecken
+
+en: Methods set up with an older version and not used since may have to be entered once as well - the app will name them.
+de: Methoden aus einer älteren Version, die seitdem nicht benutzt wurden, müssen eventuell einmal mit eingegeben werden – die App nennt sie.
+
+en: I wrote it down - add it
+de: Aufgeschrieben – hinzufügen
+
+en: Wipe the vault
+de: Den Tresor löschen
+
+en: Wipe
+de: Löschen
+
+en: All %1 entries of this vault are lost for good, unless you have them elsewhere.
+de: Alle %1 Einträge dieses Tresors sind endgültig verloren, sofern Sie sie nicht anderswo haben.
+
+# ---- Messages from the worker (Rust) -------------------------------------
+en: Saved "{}" and verified it on the card.
+de: „{}“ gespeichert und auf der Karte geprüft.
+
+en: No such entry.
+de: Diesen Eintrag gibt es nicht.
+
+en: Entry removed.
+de: Eintrag entfernt.
+
+en: Entry unreadable.
+de: Eintrag nicht lesbar.
+
+en: The vault is locked.
+de: Der Tresor ist gesperrt.
+
+en: Vault locked.
+de: Tresor gesperrt.
+
+en: Locked after inactivity.
+de: Nach Inaktivität gesperrt.
+
+en: Reader disconnected - vault locked.
+de: Lesegerät getrennt – Tresor gesperrt.
+
+en: Card removed - vault locked.
+de: Karte entfernt – Tresor gesperrt.
+
+en: Card changed - vault locked.
+de: Andere Karte aufgelegt – Tresor gesperrt.
+
+en: No reader.
+de: Kein Lesegerät.
+
+en: Place the card on the reader.
+de: Legen Sie die Karte auf das Lesegerät.
+
+en: Unlocked - {} entries.
+de: Entsperrt – {} Einträge.
+
+en: {} of {} bytes used
+de: {} von {} Bytes belegt
+
+en: {} bytes free on the card
+de: {} Bytes frei auf der Karte
+
+en: The new key must be 32 hex digits.
+de: Der neue Schlüssel muss aus 32 Hex-Ziffern bestehen.
+
+en: The card does not accept the new key - check it!
+de: Die Karte nimmt den neuen Schlüssel nicht an – bitte prüfen!
+
+en: PICC master key changed to AES-128 and verified.
+de: PICC-Masterkey auf AES-128 geändert und geprüft.
+
+en: The card settings are frozen.
+de: Die Karteneinstellungen sind eingefroren.
+
+en: Card settings changed.
+de: Karteneinstellungen geändert.
+
+en: Random UID enabled (permanent).
+de: Zufällige UID eingeschaltet (dauerhaft).
+
+en: Card formatted.
+de: Karte formatiert.
+
+en: The current PICC master key is not valid hex of the right length.
+de: Der aktuelle PICC-Masterkey ist kein gültiger Hex-Wert der richtigen Länge.
+
+en: Wrong PICC master key.
+de: Falscher PICC-Masterkey.
+
+en: This vault already has a recovery key.
+de: Dieser Tresor hat bereits einen Recovery-Key.
+
+en: Recovery key added and verified on the card.
+de: Recovery-Key hinzugefügt und auf der Karte geprüft.
+
+en: Security key added and verified on the card.
+de: Security-Key hinzugefügt und auf der Karte geprüft.
+
+en: Name saved.
+de: Name gespeichert.
+
+en: No such unlock method.
+de: Diese Entsperrmethode gibt es nicht.
+
+en: Removed the {}. It no longer opens the vault.
+de: {} entfernt. Sie öffnet den Tresor nicht mehr.
+
+en: Vault wiped.
+de: Tresor gelöscht.
+
+en: No vault on this card.
+de: Kein Tresor auf dieser Karte.
+
+en: Plug in your security key (USB).
+de: Stecken Sie Ihren Security-Key ein (USB).
+
+en: More than one security key is plugged in - leave only one.
+de: Mehr als ein Security-Key steckt – lassen Sie nur einen stecken.
+
+en: This security key does not support hmac-secret.
+de: Dieser Security-Key unterstützt kein hmac-secret.
+
+en: This security key is not registered for this vault.
+de: Dieser Security-Key ist für diesen Tresor nicht registriert.
+
+en: Wrong password.
+de: Falsches Passwort.
+
+en: This vault has no password.
+de: Dieser Tresor hat kein Passwort.
+
+en: Wrong recovery key.
+de: Falscher Recovery-Key.
+
+en: Enter a password, use your security key or the recovery key.
+de: Geben Sie ein Passwort ein oder verwenden Sie Ihren Security-Key oder den Recovery-Key.
+
+en: This key is {} (unlock method {}).
+de: Dieser Key ist {} (Entsperrmethode {}).
+
+en: security key {}
+de: Security-Key {}
+
+en: This vault needs two unlock methods - add a second one.
+de: Dieser Tresor braucht zwei Entsperrmethoden – geben Sie eine zweite an.
+
+en: Two-factor is on: any two of your {} unlock methods open the vault.
+de: Zwei-Faktor ist an: Zwei beliebige Ihrer {} Entsperrmethoden öffnen den Tresor.
+
+en: Two-factor is off: each of your {} unlock methods opens the vault alone.
+de: Zwei-Faktor ist aus: Jede Ihrer {} Entsperrmethoden öffnet den Tresor allein.
+
+en: The password needs at least {} characters.
+de: Das Passwort braucht mindestens {} Zeichen.
+
+en: Password changed. The old password no longer opens the vault.
+de: Passwort geändert. Das alte Passwort öffnet den Tresor nicht mehr.
+
+en: Password added.
+de: Passwort hinzugefügt.
+
+en: Two-factor needs at least two unlock methods.
+de: Zwei-Faktor braucht mindestens zwei Entsperrmethoden.
+
+en: Choose at least one way to unlock the vault.
+de: Wählen Sie mindestens einen Weg, den Tresor zu öffnen.
+
+en: Vault created and verified on the card. Any two of its unlock methods open it.
+de: Tresor angelegt und auf der Karte geprüft. Zwei beliebige seiner Entsperrmethoden öffnen ihn.
+
+en: Vault created and verified on the card.
+de: Tresor angelegt und auf der Karte geprüft.
+
+en: The secret is empty.
+de: Das Geheimnis ist leer.
+
+en: ✓ {} key, protected by its own passphrase - keep that passphrase as well (e.g. as a separate entry).
+de: ✓ {}-Schlüssel, durch eine eigene Passphrase geschützt – bewahren Sie diese Passphrase ebenfalls auf (z. B. als eigenen Eintrag).
+
+en: ✓ {} key without a passphrase.
+de: ✓ {}-Schlüssel ohne Passphrase.
+
+# Unlock methods (vault settings list)
+en: Password
+de: Passwort
+
+en: Security key {}
+de: Security-Key {}
+
+en: 160-bit key on paper
+de: 160-Bit-Schlüssel auf Papier
+
+en: touch + PIN on every unlock
+de: Berühren + PIN bei jedem Entsperren
+
+en: touch to unlock
+de: Berühren zum Entsperren
+
+en: touch to unlock, and the password it was registered with
+de: Berühren zum Entsperren, dazu das Passwort von der Registrierung
+
+en: touch + PIN on every unlock, and the password it was registered with
+de: Berühren + PIN bei jedem Entsperren, dazu das Passwort von der Registrierung
+
+en: Argon2id, {} MiB, {} passes
+de: Argon2id, {} MiB, {} Durchläufe
+
+en: password
+de: Passwort
+
+en: recovery key
+de: Recovery-Key
+
+en: FIDO2 security key
+de: FIDO2-Security-Key
+
+en: FIDO2 security key + password
+de: FIDO2-Security-Key + Passwort
+
+# Card information
+en: Genuine NXP chip (signature verified with the {} key)
+de: Echter NXP-Chip (Signatur mit dem {}-Schlüssel geprüft)
+
+en: The signature matches no known NXP key
+de: Die Signatur passt zu keinem bekannten NXP-Schlüssel
+
+en: No NXP signature available
+de: Keine NXP-Signatur verfügbar
+
+en: EV0 (MF3ICD40, insecure: do not use)
+de: EV0 (MF3ICD40, unsicher: nicht verwenden)
+
+en: unknown (not NXP)
+de: unbekannt (nicht NXP)
+
+en: DESFire (smartcard/implant variant)
+de: DESFire (Smartcard-/Implantat-Variante)
+
+en: unknown DESFire variant
+de: unbekannte DESFire-Variante
+
+en: AES-128 keys
+de: AES-128-Schlüssel
+
+en: card and application keys
+de: Karten- und Anwendungsschlüssel
+
+en: EV1 secure messaging (running MAC)
+de: EV1 Secure Messaging (fortlaufender MAC)
+
+en: fallback on EV1 cards
+de: Ausweichlösung auf EV1-Karten
+
+en: EV2 secure messaging (command counter + transaction ID)
+de: EV2 Secure Messaging (Befehlszähler + Transaktions-ID)
+
+en: protects every command against replay and reordering
+de: schützt jeden Befehl gegen Wiederholen und Vertauschen
+
+en: Backup data files with transactions
+de: Backup-Datendateien mit Transaktionen
+
+en: atomic, tear-proof writes of header and entries
+de: atomares, abrisssicheres Schreiben von Kopf und Einträgen
+
+en: NXP originality signature
+de: NXP-Originalitätssignatur
+
+en: checked in the card info
+de: wird in der Karteninformation geprüft
+
+en: optional card setting (irreversible)
+de: optionale Karteneinstellung (unumkehrbar)
+
+en: Transaction MAC files
+de: Transaktions-MAC-Dateien
+
+en: proof of transactions for payment systems
+de: Transaktionsnachweis für Bezahlsysteme
+
+en: Multiple key sets / key rolling
+de: Mehrere Schlüsselsätze / Schlüsselwechsel
+
+en: not needed: the vault rewraps its own keys
+de: nicht nötig: der Tresor verpackt seine Schlüssel selbst neu
+
+en: Delegated applications
+de: Delegierte Anwendungen
+
+en: for card issuers
+de: für Kartenherausgeber
+
+en: Virtual card / proximity check
+de: Virtuelle Karte / Proximity Check
+
+en: against relay attacks in access systems
+de: gegen Relay-Angriffe in Zutrittssystemen
+
+en: Secure Dynamic Messaging (SUN / SDM)
+de: Secure Dynamic Messaging (SUN / SDM)
+
+en: tap-to-verify URLs
+de: URLs zum Prüfen per Antippen
+
+en: Transaction timer
+de: Transaktions-Timer
+
+en: limits how long a transaction may take
+de: begrenzt, wie lange eine Transaktion dauern darf
+
+en: Original MIFARE DESFire (EV0, MF3ICD40): its protection was broken by published side-channel attacks. DESFireVault refuses to use it.
+de: Ursprüngliche MIFARE DESFire (EV0, MF3ICD40): Ihr Schutz wurde durch veröffentlichte Seitenkanalangriffe gebrochen. DESFireVault verweigert die Nutzung.
+
+en: This chip has no EV2 secure messaging, so DESFireVault falls back to the older EV1 scheme (still AES-128).
+de: Dieser Chip hat kein EV2 Secure Messaging, daher weicht DESFireVault auf das ältere EV1-Verfahren aus (weiterhin AES-128).
+
+en: No command counter: EV1 chains the messages of a session only through a running MAC. EV2/EV3 also bind every message to a counter and a transaction ID, which protects better against replayed, reordered or dropped commands.
+de: Kein Befehlszähler: EV1 verkettet die Nachrichten einer Sitzung nur über einen fortlaufenden MAC. EV2/EV3 binden jede Nachricht zusätzlich an einen Zähler und eine Transaktions-ID – das schützt besser gegen wiederholte, vertauschte oder verschluckte Befehle.
+
+en: Weaker session keys: EV1 builds them from 8 random bytes per side; EV2/EV3 derive them with AES-CMAC from 32 random bytes.
+de: Schwächere Sitzungsschlüssel: EV1 bildet sie aus 8 Zufallsbytes je Seite; EV2/EV3 leiten sie per AES-CMAC aus 32 Zufallsbytes ab.
+
+en: Older chip generation, certified to Common Criteria EAL4+ (EV2/EV3: EAL5+).
+de: Ältere Chipgeneration, zertifiziert nach Common Criteria EAL4+ (EV2/EV3: EAL5+).
+
+en: Your secrets themselves stay encrypted by DESFireVault (XChaCha20-Poly1305 with a key from your unlock method). These points weaken the protection of the card and its radio link, not the encryption of the secrets.
+de: Ihre Geheimnisse selbst bleiben von DESFireVault verschlüsselt (XChaCha20-Poly1305 mit einem Schlüssel aus Ihrer Entsperrmethode). Diese Punkte schwächen den Schutz der Karte und ihrer Funkverbindung, nicht die Verschlüsselung der Geheimnisse.
+
+en: week {} / 20{}
+de: KW {} / 20{}
+
+# ---- Errors from the libraries (shown in messages) ------------------------
+en: wrong password, key or recovery key
+de: falsches Passwort, falscher Key oder Recovery-Key
+
+en: security key: {}
+de: Security-Key: {}
+
+en: card: {}
+de: Karte: {}
+
+en: the card asks for weaker key-derivation settings than allowed; refusing (manipulated card?)
+de: Die Karte verlangt schwächere Schlüsselableitung als erlaubt – abgelehnt (manipulierte Karte?)
+
+en: recovery key is invalid (typo?)
+de: Recovery-Key ungültig (Tippfehler?)
+
+en: vault data on the card is damaged or was tampered with
+de: Die Tresordaten auf der Karte sind beschädigt oder wurden manipuliert
+
+en: not enough space on the card
+de: nicht genug Platz auf der Karte
+
+en: data read back from the card does not match what was written
+de: Die von der Karte zurückgelesenen Daten stimmen nicht mit dem Geschriebenen überein
+
+en: the card was removed or lost contact; place it on the reader again and retry
+de: Die Karte wurde entfernt oder hat den Kontakt verloren; legen Sie sie wieder auf und versuchen Sie es erneut
+
+en: the card holds an unfinished vault setup
+de: Auf der Karte liegt eine unvollständige Tresor-Einrichtung
+
+en: invalid format: {}
+de: ungültiges Format: {}
+
+en: this vault needs two unlock methods - add a second one
+de: Dieser Tresor braucht zwei Entsperrmethoden – geben Sie eine zweite an
+
+en: enter these unlock methods once as well (their keys are not stored yet): {}
+de: Geben Sie diese Entsperrmethoden einmal zusätzlich ein (ihre Schlüssel sind noch nicht gespeichert): {}
+
+en: no room for another key slot
+de: kein Platz für eine weitere Entsperrmethode
+
+en: no room for this key slot
+de: kein Platz für diese Entsperrmethode
+
+en: no room for these key slots
+de: kein Platz für diese Entsperrmethoden
+
+en: no such key slot
+de: diese Entsperrmethode gibt es nicht
+
+en: the last key slot cannot be removed
+de: die letzte Entsperrmethode lässt sich nicht entfernen
+
+en: a two-factor vault needs at least two unlock methods; switch two-factor off first
+de: ein Zwei-Faktor-Tresor braucht mindestens zwei Entsperrmethoden; schalten Sie Zwei-Faktor zuerst aus
+
+en: confirm with two different unlock methods
+de: bestätigen Sie mit zwei verschiedenen Entsperrmethoden
+
+en: two-factor needs at least two unlock methods
+de: Zwei-Faktor braucht mindestens zwei Entsperrmethoden
+
+en: name must be at most {} bytes
+de: der Name darf höchstens {} Bytes lang sein
+
+en: secret too large
+de: Geheimnis zu groß
+
+en: the card already holds a vault
+de: auf der Karte ist bereits ein Tresor
+
+en: not enough free memory on the card ({} bytes)
+de: nicht genug freier Speicher auf der Karte ({} Bytes)
+
+en: a BIP39 seed has 12, 15, 18, 21 or 24 words, not {}
+de: ein BIP39-Seed hat 12, 15, 18, 21 oder 24 Wörter, nicht {}
+
+en: word {} is not in the BIP39 word list
+de: Wort {} steht nicht in der BIP39-Wortliste
+
+en: checksum does not match: a word is wrong or in the wrong place
+de: Prüfsumme passt nicht: ein Wort ist falsch oder an der falschen Stelle
+
+en: not a valid OpenSSH private key: {}
+de: kein gültiger privater OpenSSH-Schlüssel: {}
+
+en: not an OpenSSH private key (BEGIN/END lines missing)
+de: kein privater OpenSSH-Schlüssel (BEGIN-/END-Zeilen fehlen)
+
+en: key body is not valid base64 (changed or damaged?)
+de: der Schlüsselinhalt ist kein gültiges Base64 (verändert oder beschädigt?)
+
+en: unknown OpenSSH key format
+de: unbekanntes OpenSSH-Schlüsselformat
+
+en: truncated or changed
+de: abgeschnitten oder verändert
+
+en: no FIDO security key found on USB
+de: kein FIDO-Security-Key am USB gefunden
+
+en: the security key did not answer in time
+de: der Security-Key hat nicht rechtzeitig geantwortet
+
+en: the security key has no FIDO2 PIN set
+de: auf dem Security-Key ist keine FIDO2-PIN gesetzt
+
+en: this security key needs its PIN for this step
+de: dieser Security-Key braucht für diesen Schritt seine PIN
+
+en: wrong PIN ({} tries left on the security key)
+de: falsche PIN (noch {} Versuche auf dem Security-Key)
+
+en: only {} PIN tries left on the security key; refusing to risk blocking it (unlock it with the vendor tool first)
+de: nur noch {} PIN-Versuche auf dem Security-Key; abgebrochen, um ihn nicht zu sperren (zuerst mit dem Hersteller-Werkzeug entsperren)
+
+en: the PIN of this security key is blocked; only a FIDO reset (which deletes all its passkeys) helps
+de: die PIN dieses Security-Keys ist gesperrt; nur ein FIDO-Reset (löscht alle Passkeys darauf) hilft
+
+en: too many wrong PINs in a row; remove the security key from the reader and present it again
+de: zu viele falsche PINs hintereinander; Security-Key abziehen und wieder einstecken
+
+en: this security key does not know the credential (a different key?)
+de: dieser Security-Key kennt die Zugangsdaten nicht (ein anderer Key?)
+
+en: the security key does not support hmac-secret
+de: der Security-Key unterstützt kein hmac-secret
+
+en: the user did not confirm on the security key
+de: auf dem Security-Key wurde nicht bestätigt
+
+en: reader did not answer in time
+de: das Lesegerät hat nicht rechtzeitig geantwortet
+
+en: no card in the field
+de: keine Karte im Feld
+
+en: response MAC is wrong (data tampered with or session out of sync)
+de: der MAC der Antwort ist falsch (Daten manipuliert oder Sitzung aus dem Takt)
+
+# Entry types in the list
+en: text
+de: Text
+
+en: SSH key
+de: SSH-Schlüssel
+
+# ---- Observers (screen sharing, recorders, keyloggers) --------------------
+en: The secret was hidden: someone may be watching your screen now.
+de: Das Geheimnis wurde ausgeblendet: Möglicherweise sieht gerade jemand Ihren Bildschirm.
+
+en: Someone may be watching
+de: Möglicherweise schaut jemand zu
+
+en: Show the secret anyway?
+de: Das Geheimnis trotzdem anzeigen?
+
+en: Show anyway
+de: Trotzdem anzeigen
+
+en: DESFireVault warns about screen sharing, recorders and keyloggers it can see - not about everything.
+de: DESFireVault warnt vor Bildschirmfreigaben, Aufnahmeprogrammen und Keyloggern, die es sehen kann – nicht vor allem.
+
+en: Do not show or type secrets now - someone may be watching:
+de: Zeigen oder tippen Sie jetzt keine Geheimnisse – möglicherweise schaut jemand zu:
+
+en: Careful - something could be watching:
+de: Vorsicht – etwas könnte mitschauen:
+
+en: A library is injected into DESFireVault (LD_PRELOAD={}).
+de: In DESFireVault wird eine Bibliothek eingeschleust (LD_PRELOAD={}).
+
+en: Your user is in the group "input": every program you run can read the keyboard directly.
+de: Ihr Benutzer ist in der Gruppe „input“: Jedes Programm, das Sie starten, kann die Tastatur direkt mitlesen.
+
+en: X11 session: every program can read the screen and the keyboard unnoticed. Use a Plasma Wayland session.
+de: X11-Sitzung: Jedes Programm kann Bildschirm und Tastatur unbemerkt mitlesen. Verwenden Sie eine Plasma-Wayland-Sitzung.
+
+en: DESFireVault runs as an X11 program (QT_QPA_PLATFORM=xcb): other X11 programs can read its window and keystrokes.
+de: DESFireVault läuft als X11-Programm (QT_QPA_PLATFORM=xcb): Andere X11-Programme können sein Fenster und die Tastatureingaben mitlesen.
+
+en: Your screen is being shared or recorded.
+de: Ihr Bildschirm wird gerade geteilt oder aufgenommen.
+
+en: Your screen is being shared or recorded by {}.
+de: Ihr Bildschirm wird gerade von {} geteilt oder aufgenommen.
+
+en: The camera is in use (video call?).
+de: Die Kamera ist in Benutzung (Videoanruf?).
+
+en: The camera is in use by {} (video call?).
+de: Die Kamera wird von {} benutzt (Videoanruf?).
+
+en: The microphone is in use by {} (call?).
+de: Das Mikrofon wird von {} benutzt (Anruf?).
+
+en: Remote-desktop software is running ({}): someone may see your screen.
+de: Fernwartungssoftware läuft ({}): Möglicherweise sieht jemand Ihren Bildschirm.
+
+en: A screen recorder is running ({}).
+de: Ein Bildschirmaufnahme-Programm läuft ({}).
+
+en: A video-call app is open ({}) - is your screen shared?
+de: Eine Videoanruf-App ist offen ({}) – wird Ihr Bildschirm geteilt?
+
+en: {} reads input devices directly (could log keystrokes).
+de: {} liest Eingabegeräte direkt (könnte Tastatureingaben mitschreiben).
+
+# ---- Card away while the vault is open ----------------------------------
+en: The card is not on the reader. The vault stays open; the card is only needed to save changes.
+de: Die Karte liegt nicht auf dem Lesegerät. Der Tresor bleibt offen; die Karte wird nur zum Speichern von Änderungen gebraucht.
+
+en: Put the card on the reader
+de: Legen Sie die Karte auf das Lesegerät
+
+en: The card is needed to save this. Waiting for it …
+de: Zum Speichern wird die Karte gebraucht. Warte auf sie …
+
+en: Locked because the screen was locked.
+de: Gesperrt, weil der Bildschirm gesperrt wurde.
+
+en: This is a different card - put the card of this vault on the reader.
+de: Das ist eine andere Karte – legen Sie die Karte dieses Tresors auf.
+
+# ---- PICC key from a password (issue #5) ---------------------------------
+en: A PICC password needs at least 12 characters.
+de: Ein PICC-Passwort braucht mindestens 12 Zeichen.
+
+en: Current PICC password
+de: Aktuelles PICC-Passwort
+
+en: The current key was derived from a password
+de: Der aktuelle Schlüssel wurde aus einem Passwort abgeleitet
+
+en: Derive the key from a password
+de: Schlüssel aus einem Passwort ableiten
+
+en: Easier to remember than hex. The key is derived with Argon2id as described in DESIGN.md, so other tools can do the same. Someone who records a card authentication can try passwords offline - use a long passphrase, at least 12 characters, better 4 or more random words.
+de: Leichter zu merken als Hex. Der Schlüssel wird mit Argon2id abgeleitet, wie in DESIGN.md beschrieben – andere Programme können das genauso. Wer eine Anmeldung an der Karte mitschneidet, kann Passwörter offline durchprobieren – nehmen Sie eine lange Passphrase, mindestens 12 Zeichen, besser 4 oder mehr zufällige Wörter.
+
+en: New PICC password (at least 12 characters)
+de: Neues PICC-Passwort (mindestens 12 Zeichen)
+
+en: a PICC password needs at least {} characters
+de: ein PICC-Passwort braucht mindestens {} Zeichen
+
+# --- Network off while the vault is open (issue #1) ---
+en: Network
+de: Netzwerk
+
+en: Disconnect the network while this vault is open
+de: Netzwerk trennen, solange dieser Tresor offen ist
+
+en: Stored in the vault on the card, so it applies on every computer. After the unlock, a window asks before anything is shown; when you continue, networking is switched off in NetworkManager (Wi-Fi, Ethernet, VPN, mobile) until you lock the vault. If it was off already, it stays off.
+de: Wird im Tresor auf der Karte gespeichert und gilt damit an jedem Computer. Nach dem Entsperren fragt ein Fenster, bevor etwas angezeigt wird; wenn Sie fortfahren, wird das Netzwerk in NetworkManager ausgeschaltet (WLAN, Ethernet, VPN, Mobilfunk), bis Sie den Tresor sperren. War es schon aus, bleibt es aus.
+
+en: The computer is connected to the internet again, although this vault keeps the network off. Lock the vault, or switch networking off again.
+de: Der Computer ist wieder mit dem Internet verbunden, obwohl dieser Tresor das Netzwerk aus lässt. Sperren Sie den Tresor oder schalten Sie das Netzwerk wieder aus.
+
+en: The network is off while the vault is open. It comes back when you lock the vault.
+de: Das Netzwerk ist aus, solange der Tresor offen ist. Es kommt zurück, wenn Sie den Tresor sperren.
+
+en: Lock now
+de: Jetzt sperren
+
+en: The network could not be switched off
+de: Das Netzwerk konnte nicht ausgeschaltet werden
+
+en: Disconnect the network?
+de: Netzwerk trennen?
+
+en: Lock the vault and check the connection, or open it anyway - then the computer may still be online while secrets are shown.
+de: Sperren Sie den Tresor und prüfen Sie die Verbindung, oder öffnen Sie ihn trotzdem – dann ist der Computer womöglich noch online, während Geheimnisse angezeigt werden.
+
+en: This vault keeps the computer offline while it is open. When you continue, networking is switched off (Wi-Fi, Ethernet, VPN, mobile) until you lock the vault; then it comes back on. Downloads, calls and syncing stop meanwhile.
+de: Dieser Tresor hält den Computer offline, solange er offen ist. Wenn Sie fortfahren, wird das Netzwerk ausgeschaltet (WLAN, Ethernet, VPN, Mobilfunk), bis Sie den Tresor sperren; dann geht es wieder an. Downloads, Anrufe und Synchronisation stoppen so lange.
+
+en: Open anyway
+de: Trotzdem öffnen
+
+en: Continue - disconnect
+de: Weiter – Netzwerk trennen
+
+en: Disconnecting the network …
+de: Netzwerk wird getrennt …
+
+en: Waiting until no connection to the internet is left.
+de: Warte, bis keine Verbindung ins Internet mehr besteht.
+
+en: The network is on again.
+de: Das Netzwerk ist wieder an.
+
+en: Could not switch the network back on: {}
+de: Das Netzwerk konnte nicht wieder eingeschaltet werden: {}
+
+en: The network is off until you lock the vault.
+de: Das Netzwerk ist aus, bis Sie den Tresor sperren.
+
+en: The network was already off; it stays off.
+de: Das Netzwerk war schon aus; es bleibt aus.
+
+en: Still connected to the internet through: {}
+de: Noch mit dem Internet verbunden über: {}
+
+en: Opened. The network is switched off, but something may still be connected.
+de: Geöffnet. Das Netzwerk ist ausgeschaltet, aber es kann noch etwas verbunden sein.
+
+en: Opened with the network on.
+de: Mit eingeschaltetem Netzwerk geöffnet.
+
+en: Saved. From the next unlock, the network is switched off while this vault is open.
+de: Gespeichert. Ab dem nächsten Entsperren wird das Netzwerk ausgeschaltet, solange dieser Tresor offen ist.
+
+en: Saved. The network stays on when this vault is open.
+de: Gespeichert. Das Netzwerk bleibt an, wenn dieser Tresor offen ist.
+
+en: NetworkManager is not available: {}
+de: NetworkManager ist nicht verfügbar: {}
+
+en: NetworkManager refused: {}
+de: NetworkManager hat abgelehnt: {}
+
+en: cannot write the network marker file: {}
+de: die Netzwerk-Markierungsdatei kann nicht geschrieben werden: {}
+
+# --- SSH keys in the SSH agent (issue #2) ---
+en: Take out of the SSH agent
+de: Aus dem SSH-Agent nehmen
+
+en: Use in the SSH agent
+de: Im SSH-Agent verwenden
+
+en: In the SSH agent now.
+de: Gerade im SSH-Agent.
+
+en: Goes into the SSH agent while the card is on the reader.
+de: Kommt in den SSH-Agent, solange die Karte aufliegt.
+
+en: Not in the SSH agent.
+de: Nicht im SSH-Agent.
+
+en: in the SSH agent
+de: im SSH-Agent
+
+en: SSH agent: waiting for the card
+de: SSH-Agent: wartet auf die Karte
+
+en: %1 SSH key(s) in the SSH agent. They leave it when you lock the vault or take the card away.
+de: %1 SSH-Key(s) im SSH-Agent. Sie verlassen ihn, wenn Sie den Tresor sperren oder die Karte wegnehmen.
+
+en: SSH keys leave the agent while the card is away; they come back with the card.
+de: SSH-Keys verlassen den Agent, solange die Karte fehlt; mit der Karte kommen sie zurück.
+
+en: Could not take the SSH key out of the agent: {}
+de: Der SSH-Key konnte nicht aus dem Agent genommen werden: {}
+
+en: The SSH agent is gpg-agent, which stores added keys on disk. Use ssh-agent for keys from the vault.
+de: Der SSH-Agent ist gpg-agent, der hinzugefügte Keys auf der Festplatte speichert. Für Keys aus dem Tresor bitte ssh-agent verwenden.
+
+en: SSH key "{}" not in the agent: {}
+de: SSH-Key „{}“ nicht im Agent: {}
+
+en: Saved. The SSH key goes into the SSH agent while the vault is open and the card is on the reader.
+de: Gespeichert. Der SSH-Key kommt in den SSH-Agent, solange der Tresor offen ist und die Karte aufliegt.
+
+en: Saved. The SSH key is no longer put into the SSH agent.
+de: Gespeichert. Der SSH-Key kommt nicht mehr in den SSH-Agent.
+
+en: only SSH keys go into the SSH agent
+de: nur SSH-Keys kommen in den SSH-Agent
+
+en: no SSH agent: {}
+de: kein SSH-Agent: {}
+
+en: ssh-add: {}
+de: ssh-add: {}
+
+en: SSH agent: {}
+de: SSH-Agent: {}
+
+en: cannot write the SSH key marker file: {}
+de: die SSH-Key-Markierungsdatei kann nicht geschrieben werden: {}
+
+en: the key was not added (passphrase cancelled?)
+de: der Key wurde nicht hinzugefügt (Passphrase abgebrochen?)
+
+en: SSH_AUTH_SOCK is not set
+de: SSH_AUTH_SOCK ist nicht gesetzt
+
+en: the agent did not remove the key
+de: der Agent hat den Key nicht entfernt
+
+# --- Vault settings: change password / rename dialogs (issue #9) ---
+en: Change password …
+de: Passwort ändern …
+
+en: Only the name shown in the list changes, not the password. To change the password itself, use "Change password …".
+de: Geändert wird nur der Name in der Liste, nicht das Passwort. Das Passwort selbst ändern Sie mit „Passwort ändern …“.
+
+en: Only the name shown in the list changes.
+de: Geändert wird nur der Name in der Liste.
+
+en: Saving on the card …
+de: Wird auf der Karte gespeichert …
+
+en: The new password replaces the old one; the old one no longer opens the vault.
+de: Das neue Passwort ersetzt das alte; das alte öffnet den Tresor nicht mehr.
+
+# --- Start at login, in the tray (issue #10) ---
+en: Start at login, in the tray
+de: Bei der Anmeldung starten, im Tray
+
+en: Starts DESFireVault when you log in, only as the tray icon. Closing the window then keeps it running in the tray; quit it from the tray menu.
+de: Startet DESFireVault bei der Anmeldung, nur als Tray-Symbol. Das Schließen des Fensters lässt es dann im Tray weiterlaufen; beenden über das Tray-Menü.
+
+en: DESFireVault starts at login, in the tray. Closing the window keeps it running there.
+de: DESFireVault startet bei der Anmeldung im Tray. Schließen des Fensters lässt es dort weiterlaufen.
+
+en: DESFireVault no longer starts at login; closing the window quits it.
+de: DESFireVault startet nicht mehr bei der Anmeldung; Schließen des Fensters beendet es.
+
+en: Could not change the autostart entry: {}
+de: Der Autostart-Eintrag konnte nicht geändert werden: {}

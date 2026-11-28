@@ -1,0 +1,21 @@
+[package]
+name = "desfire"
+description = "MIFARE DESFire protocol (EV1/EV2/EV3) over an abstract ISO 14443-4 transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+aes = "0.8"
+des = "0.8"
+p224 = { version = "0.13", features = ["ecdsa"] }
+cmac = "0.7"
+getrandom = "0.3"
+zeroize = { version = "1", features = ["derive"] }
+
+[features]
+# Software DESFire card for tests of crates that build on this one.
+mock = []

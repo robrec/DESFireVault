@@ -1,0 +1,13 @@
+[package]
+name = "sshagent"
+description = "Puts SSH keys from an open vault into the running SSH agent, and takes them out again"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+netguard.workspace = true
+zeroize = "1"
+data-encoding = "2"

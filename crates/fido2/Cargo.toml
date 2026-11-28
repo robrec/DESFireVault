@@ -1,0 +1,24 @@
+[package]
+name = "fido2"
+description = "Minimal CTAP2 client (hmac-secret) over an ISO 7816 transport, e.g. NFC via Proxmark3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+desfire.workspace = true
+thiserror.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "arithmetic", "std"] }
+sha2 = "0.10"
+hmac = "0.12"
+hkdf = "0.12"
+aes = "0.8"
+getrandom = "0.3"
+zeroize = "1"
+libc = "0.2"
+
+[features]
+# Software FIDO2 authenticator for tests of crates that build on this one.
+mock = []

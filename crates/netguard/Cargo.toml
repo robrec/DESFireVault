@@ -1,0 +1,11 @@
+[package]
+name = "netguard"
+description = "Takes the network down (NetworkManager) while a vault is open, and brings it back"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = "0.2"

@@ -1,0 +1,35 @@
+# Copy a release that exists already to the private GitHub repository, by
+# hand: Actions -> "GitHub copy" -> Run workflow, with its tag. New releases
+# X.Y.0 are copied by the pipeline itself (job "github" in pipeline.yml;
+# for other versions: its "Run workflow" box "github").
+#
+# Secrets: GH_DEPLOY_KEY (deploy key with write access), GH_PUSH_TOKEN
+# (fine-grained token, Contents: read and write).
+# Variable (optional): GH_REPO, default robrec/DESFireVault.
+name: GitHub copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to copy, e.g. v1.1.0"
+        required: true
+
+jobs:
+  github:
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Copy the release to GitHub
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+          GH_REPO: ${{ vars.GH_REPO || 'robrec/DESFireVault' }}
+          GH_DEPLOY_KEY: ${{ secrets.GH_DEPLOY_KEY }}
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: packaging/ci-github.sh

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# format_dev_card - FormatPICC a DESFire *development* card, i.e. delete all
+# applications and reclaim the whole memory. Uses the proxmark3 client with
+# the factory default PICC key (the PICC master key itself is not changed).
+#
+# Only for cards whose PICC master key is still the factory DES key. For a
+# card with a changed (AES) PICC key use: desfirevault picc format
+#
+# Safety: the card's UID must be listed in dev-cards.local (repo root).
+# Implants and cards with real data must never be listed there.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+PM3_DIR="${PM3_DIR:-$REPO_DIR/proxmark3}"
+PORT="${PM3_PORT:-/dev/ttyACM0}"
+ALLOW="$REPO_DIR/dev-cards.local"
+CLIENT="$PM3_DIR/client/proxmark3"
+DFV="$REPO_DIR/target/release/desfirevault"
+[ -x "$DFV" ] || DFV="$REPO_DIR/target/debug/desfirevault"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+[ -x "$CLIENT" ] || die "proxmark3 client not found at $CLIENT (set PM3_DIR)"
+[ -x "$DFV" ] || die "desfirevault not built (cargo build --release)"
+[ -f "$ALLOW" ] || die "$ALLOW missing - no card is allowed to be formatted"
+
+uid="$("$DFV" --port "$PORT" probe 2>/dev/null | sed -n 's/^UID *: *\([0-9A-F]*\).*/\1/p')"
+[ -n "$uid" ] || die "no DESFire card on the reader"
+
+label="$(grep -v '^\s*#' "$ALLOW" | awk -v u="$uid" 'toupper($1)==u {print $2; exit}')"
+[ -n "$label" ] || die "card $uid is not listed in dev-cards.local - refusing to format it"
+
+echo "Formatting development card $label (UID $uid): all applications will be deleted."
+if [ "${1:-}" != "-y" ]; then
+    read -r -p "Continue? [y/N] " a
+    [[ "$a" =~ ^[yYjJ]$ ]] || die "aborted"
+fi
+
+out="$("$CLIENT" "$PORT" --incognito -c "hf mfdes formatpicc" 2>&1)"
+echo "$out" | grep -E "\[\+\]|\[-\]|\[!\]" | grep -v "^\[+\] Using UART\|Communicating\|Max frame\|Emulator memory" || true
+echo "$out" | grep -q "Desfire format: .*done" || die "format did not report success (PICC key no longer the factory key? use: desfirevault picc format)"
+
+echo
+"$DFV" --port "$PORT" probe 2>/dev/null | grep -E "^UID|^Card" || true
+echo "Done. Update cards.local.md."

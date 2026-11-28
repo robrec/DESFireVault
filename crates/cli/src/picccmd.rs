@@ -1,0 +1,387 @@
+//! `desfirevault picc ...`: card-level information and opt-in settings.
+//!
+//! Every change here affects the whole card, not only the vault. Each
+//! command explains advantages, disadvantages and consequences first and
+//! asks for an explicit confirmation word. The current PICC master key is
+//! always typed by the user; the tool never tries a default key on its own.
+
+use anyhow::{Context, Result, bail};
+use desfire::picc::{KeySettings, Originality, PiccKey, PiccKeyType};
+use desfire::{AesKey, Desfire};
+use pm3::Proxmark3;
+use zeroize::Zeroizing;
+
+use crate::vaultcmd::{confirm, line, secret_prompt};
+
+fn open(port: &str) -> Result<(Desfire<Proxmark3>, Vec<u8>)> {
+    let mut pm3 = Proxmark3::open(port).with_context(|| format!("opening Proxmark3 on {port}"))?;
+    let card = pm3.connect().context("no card on the reader")?;
+    Ok((Desfire::new(pm3), card.uid))
+}
+
+fn wrap(text: &str) {
+    let mut line = String::from("  ");
+    for w in text.split_whitespace() {
+        if line.len() + w.len() > 78 {
+            eprintln!("{line}");
+            line = String::from("  ");
+        }
+        line.push(' ');
+        line.push_str(w);
+    }
+    if !line.trim().is_empty() {
+        eprintln!("{line}");
+    }
+}
+
+fn section(title: &str, paragraphs: &[&str]) {
+    eprintln!();
+    eprintln!("{title}");
+    for p in paragraphs {
+        wrap(p);
+    }
+}
+
+/// Ask for the current PICC master key.
+fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<PiccKey> {
+    let (_, kt) = d
+        .picc_key_settings()
+        .unwrap_or((KeySettings::FACTORY, PiccKeyType::Tdes));
+    let aes = kt == PiccKeyType::Aes;
+    eprintln!();
+    eprintln!("The card's PICC master key is a {} key.", kt.label());
+    if !aes {
+        wrap(
+            "A card in factory state has a DES key of 16 zero bytes (NXP data sheet) - \
+             type 32 zeros if your card was never changed. DESFireVault never tries it on its own.",
+        );
+    }
+    if aes {
+        let a = line("Is the current key a (h)ex key or derived from a (p)assword? [h/p] ")?;
+        if a.eq_ignore_ascii_case("p") {
+            let pw = secret_prompt("Current PICC password (hidden): ")?;
+            return Ok(PiccKey::Aes(AesKey(derive(&pw)?)));
+        }
+    }
+    let s = secret_prompt(&format!(
+        "Current PICC master key ({} hex digits, hidden): ",
+        if aes { "32" } else { "16 or 32" }
+    ))?;
+    PiccKey::from_hex(&s, aes).context("not a valid key in hex")
+}
+
+/// AES PICC key from a password (Argon2id, see DESIGN.md).
+fn derive(password: &str) -> Result<[u8; 16]> {
+    eprintln!("  Deriving the key from the password (about a second) ...");
+    let k = vault::kdf::picc_key_from_password(password)?;
+    Ok(*k)
+}
+
+fn auth(d: &mut Desfire<Proxmark3>, key: &PiccKey) -> Result<()> {
+    match d.picc_authenticate(key) {
+        Ok(_) => Ok(()),
+        Err(desfire::Error::Status { sw2: 0xAE, .. }) => bail!("wrong PICC master key"),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn info(port: &str) -> Result<()> {
+    let (mut d, uid) = open(port)?;
+    let r = d.card_report(&uid)?;
+    let v = &r.version;
+    println!("Card            : MIFARE DESFire {}", v.generation());
+    println!(
+        "UID             : {}{}",
+        hex::encode_upper(&uid),
+        if uid.len() == 4 && uid[0] == 0x08 {
+            "  (random UID)"
+        } else {
+            ""
+        }
+    );
+    println!(
+        "HW / SW version : {:02X}.{:02X} / {:02X}.{:02X}",
+        v.hw.major, v.hw.minor, v.sw.major, v.sw.minor
+    );
+    if let Some(b) = v.storage_bytes() {
+        println!(
+            "Memory          : {} KiB{}",
+            b / 1024,
+            r.free_memory
+                .map(|f| format!(", {f} bytes free"))
+                .unwrap_or_default()
+        );
+    }
+    println!(
+        "Production      : week {:02x} / 20{:02x}, batch {}",
+        v.production_week,
+        v.production_year,
+        hex::encode_upper(v.batch)
+    );
+    if let Some(c) = v.certification() {
+        println!("Certification   : {c}");
+    }
+    println!(
+        "Originality     : {}",
+        match &r.originality {
+            Originality::Genuine(n) => format!("genuine NXP chip ({n} key)"),
+            Originality::Unverified => "signature does NOT match any known NXP key".into(),
+            Originality::NotAvailable => "no NXP signature available".into(),
+        }
+    );
+    match r.key_settings {
+        Some((ks, kt)) => {
+            println!(
+                "PICC master key : {}{}",
+                kt.label(),
+                if kt == PiccKeyType::Tdes {
+                    " (factory type)"
+                } else {
+                    ""
+                }
+            );
+            println!("PICC settings   : {:02X}", ks.0);
+            println!(
+                "  key changeable         : {}",
+                yes(ks.master_key_changeable())
+            );
+            println!(
+                "  free directory listing : {}",
+                yes(ks.free_directory_list())
+            );
+            println!("  free app creation      : {}", yes(ks.free_create()));
+            println!("  settings changeable    : {}", yes(ks.changeable()));
+        }
+        None => println!("PICC settings   : hidden (needs the PICC master key)"),
+    }
+    match &r.applications {
+        Some(a) if a.is_empty() => println!("Applications    : none"),
+        Some(a) => println!(
+            "Applications    : {}",
+            a.iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => println!("Applications    : hidden"),
+    }
+    println!();
+    println!("Features of this generation ([x] available, * used by DESFireVault):");
+    for f in v.features() {
+        println!(
+            "  [{}]{} {:<55} {}",
+            if f.available { "x" } else { " " },
+            if f.used { "*" } else { " " },
+            f.name,
+            f.note
+        );
+    }
+    crate::vaultcmd::print_security_notes(v);
+    Ok(())
+}
+
+fn yes(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
+
+pub fn change_key(port: &str) -> Result<()> {
+    let (mut d, uid) = open(port)?;
+    section(
+        "Change the PICC master key",
+        &[
+            "The PICC master key controls the whole card: whoever has it can format the card and \
+             delete every application - including your vault. It cannot read your vault; that \
+             still needs your vault password or key.",
+            "ADVANTAGE: nobody without your new key can format the card or delete applications \
+             through the card level. Cards in factory state use a publicly known key.",
+            "DISADVANTAGE: if you lose this key, the card can never be formatted or reset again. \
+             On a card that is annoying; on an IMPLANT it is permanent.",
+            "CONSEQUENCES: you alone are responsible for the key. DESFireVault does not store it \
+             and cannot recover it. It is not derived from your vault password, so a forgotten \
+             password does not also lock the card. Write it down and keep it apart from the card.",
+        ],
+    );
+    eprintln!();
+    eprintln!("Card {}", hex::encode_upper(&uid));
+    let current = ask_current_key(&mut d)?;
+    auth(&mut d, &current)?;
+    eprintln!("  Current key accepted.");
+
+    let new = loop {
+        let a = line(
+            "New AES key: (g)enerate a random one, (e)nter your own in hex, or derive it from a (p)assword? [g/e/p] ",
+        )?;
+        match a.to_lowercase().as_str() {
+            "g" | "" => {
+                let k: [u8; 16] = desfire::crypto::random();
+                let hexk = Zeroizing::new(hex::encode_upper(k));
+                eprintln!();
+                eprintln!("  NEW PICC MASTER KEY (shown only now - write it down):");
+                eprintln!();
+                eprintln!(
+                    "      {}",
+                    hexk.as_bytes()
+                        .chunks(4)
+                        .map(|c| std::str::from_utf8(c).unwrap())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                eprintln!();
+                let back = secret_prompt("  Type it back to confirm (hidden): ")?;
+                let back: String = back.chars().filter(|c| !c.is_whitespace()).collect();
+                if !back.eq_ignore_ascii_case(&hexk) {
+                    eprintln!("  That does not match. Try again.");
+                    continue;
+                }
+                break AesKey(k);
+            }
+            "p" => {
+                wrap(
+                    "The key is derived from the password with Argon2id (DESIGN.md describes how, so \
+                     other tools can do the same). Easier to remember than hex - but someone who \
+                     records a card authentication can try passwords offline, so use a long \
+                     passphrase (at least 12 characters, better 4 or more random words).",
+                );
+                let a = secret_prompt("  New PICC password (hidden): ")?;
+                let b = secret_prompt("  Repeat: ")?;
+                if a != b {
+                    eprintln!("  Not the same.");
+                    continue;
+                }
+                match derive(&a) {
+                    Ok(k) => break AesKey(k),
+                    Err(e) => eprintln!("  {e}"),
+                }
+            }
+            "e" => {
+                let a = secret_prompt("  New AES key (32 hex digits, hidden): ")?;
+                let b = secret_prompt("  Repeat: ")?;
+                if a != b {
+                    eprintln!("  Not the same.");
+                    continue;
+                }
+                match PiccKey::from_hex(&a, true) {
+                    Some(PiccKey::Aes(k)) => break k,
+                    _ => eprintln!("  Not 32 hex digits."),
+                }
+            }
+            _ => {}
+        }
+    };
+    if !confirm("Change the PICC master key of this card now?", "CHANGE")? {
+        bail!("aborted, nothing changed");
+    }
+    // The session may have timed out while typing: authenticate again.
+    auth(&mut d, &current)?;
+    d.picc_change_master_key(&new, 1)?;
+    // Verify with the new key.
+    auth(&mut d, &PiccKey::Aes(new)).context("the card does not accept the new key")?;
+    eprintln!("PICC master key changed to AES-128 and verified.");
+    Ok(())
+}
+
+pub fn settings(port: &str, hide_directory: Option<bool>, free_create: Option<bool>) -> Result<()> {
+    if hide_directory.is_none() && free_create.is_none() {
+        bail!("nothing to change: use --hide-directory on|off and/or --free-create on|off");
+    }
+    let (mut d, _uid) = open(port)?;
+    let (ks, _) = d
+        .picc_key_settings()
+        .unwrap_or((KeySettings::FACTORY, PiccKeyType::Tdes));
+    let mut new = ks;
+    if let Some(h) = hide_directory {
+        section(
+            "Directory listing",
+            &[
+                "Hidden: without the PICC master key nobody can list the applications on the card \
+                 (and see that a vault exists). Visible: anyone with a reader can list them.",
+                "Consequence of hiding: other tools that list applications need your PICC key.",
+            ],
+        );
+        new = new.with(0x02, !h);
+    }
+    if let Some(f) = free_create {
+        section(
+            "Free application creation",
+            &[
+                "On: other programs can create their own applications on the card without your \
+                 PICC key (deleting one still needs its own key or yours). Off: only with your \
+                 PICC key.",
+                "Consequence of switching it off: setting up a new vault on this card also needs \
+                 the PICC key.",
+            ],
+        );
+        new = new.with(0x04, f);
+    }
+    if new == ks {
+        eprintln!("The card already has these settings.");
+        return Ok(());
+    }
+    if !ks.changeable() {
+        bail!("the card's settings are frozen and cannot be changed");
+    }
+    let key = ask_current_key(&mut d)?;
+    auth(&mut d, &key)?;
+    if !confirm(
+        &format!(
+            "Change the card settings from {:02X} to {:02X}?",
+            ks.0, new.0
+        ),
+        "CHANGE",
+    )? {
+        bail!("aborted, nothing changed");
+    }
+    d.picc_change_key_settings(new)?;
+    eprintln!("Card settings changed.");
+    Ok(())
+}
+
+pub fn random_uid(port: &str) -> Result<()> {
+    let (mut d, uid) = open(port)?;
+    section(
+        "Random UID - CANNOT BE UNDONE",
+        &[
+            "With a random UID the card answers every reader with a new, random ID, so it can no \
+             longer be recognised or tracked by its UID.",
+            "DISADVANTAGE: systems that identify you by the UID (many door locks, time clocks, \
+             some phones' NFC shortcuts) will no longer recognise the card or implant.",
+            "CONSEQUENCE: this is permanent. Not even the PICC master key or formatting can \
+             switch it back. DESFireVault reads the real UID after authentication when needed.",
+        ],
+    );
+    eprintln!();
+    eprintln!("Card {}", hex::encode_upper(&uid));
+    let key = ask_current_key(&mut d)?;
+    auth(&mut d, &key)?;
+    if !confirm(
+        "Permanently switch this card to random UIDs?",
+        "RANDOM-UID-FOREVER",
+    )? {
+        bail!("aborted, nothing changed");
+    }
+    d.picc_enable_random_uid()?;
+    eprintln!("Random UID enabled. The card will show a new UID from the next tap on.");
+    Ok(())
+}
+
+pub fn format(port: &str) -> Result<()> {
+    let (mut d, uid) = open(port)?;
+    section(
+        "Format the card",
+        &[
+            "Deletes ALL applications on the card - including any vault - and frees the whole \
+             memory. The PICC master key and its settings stay as they are.",
+            "Secrets in a vault are lost for good unless you have them elsewhere.",
+        ],
+    );
+    eprintln!();
+    eprintln!("Card {}", hex::encode_upper(&uid));
+    let key = ask_current_key(&mut d)?;
+    auth(&mut d, &key)?;
+    if !confirm("Delete everything on this card?", "FORMAT")? {
+        bail!("aborted, nothing changed");
+    }
+    d.format_picc()?;
+    eprintln!("Card formatted.");
+    Ok(())
+}

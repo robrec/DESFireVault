@@ -1,0 +1,243 @@
+# DESFireVault pipeline. Every stage runs only if the previous one passed:
+#
+#   aarch64 (runner fedora-aarch64):  test-aarch64 -> rpm-aarch64
+#   deny    (runner fedora-aarch64):  cargo deny (RustSec advisories,
+#                                     GPL-3-compatible licences, sources)
+#   release (tags only):              needs rpm-aarch64 and deny
+#
+#   x86_64  (runner fedora) - OFF unless asked for:  test-x86_64 -> rpm-x86_64
+#     switch it on with one of
+#       - repository variable BUILD_X86 = true (Settings -> Actions ->
+#         Variables; also for releases, which then wait for and attach
+#         the x86_64 RPM as well),
+#       - "[x86]" in the commit message (that push only),
+#       - "Run workflow" with the box "x86" ticked.
+#
+#   test-<arch>  fmt, clippy -D warnings, all tests, release build
+#   rpm-<arch>   RPM (tests again in %check), kept as a download of the run
+#                (unsigned on branches); for a release tag: tag must match
+#                Cargo.toml, RPM signed with RPM_SIGNING_KEY
+#   release      uploads the signed RPMs to the Gitea RPM registry (group
+#                "desfirevault") and creates release <tag> with them,
+#                SHA256SUMS and its detached signature (packaging/ci-release.sh)
+#
+# Nothing is published before all RPMs of the run and the dependency check
+# are green. Releases happen ONLY for a pushed tag v<version> (e.g. v1.0.0)
+# that matches the version in Cargo.toml. Branch pushes and pull requests
+# just build and test.
+#
+#   git tag -a v1.0.1 -m "DESFireVault 1.0.1" && git push origin v1.0.1
+#
+#   sudo dnf config-manager addrepo \
+#     --from-repofile=<gitea>/api/packages/<owner>/rpm/desfirevault.repo
+#
+#   github       releases X.Y.0 (or "Run workflow" with the box "github"):
+#                after the release, copy it to the private GitHub
+#                repository - one snapshot commit without history, the tag,
+#                a GitHub release with the RPMs (packaging/ci-github.sh;
+#                for a tag released earlier: workflow github.yml)
+#
+# Secrets: PACKAGE_TOKEN (package read/write), RPM_SIGNING_KEY (private
+# signing key), optional RELEASE_TOKEN (repository read/write),
+# GH_DEPLOY_KEY (GitHub deploy key with write access), GH_PUSH_TOKEN
+# (GitHub fine-grained token, Contents: read and write).
+# Hardware tests (Proxmark3 + dev card) are not part of the pipeline; see
+# README (dev-selftest / dev-vault-selftest).
+name: Pipeline
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      x86:
+        description: "Also test and build x86_64"
+        type: boolean
+        default: false
+      github:
+        description: "Also copy this release to GitHub (automatic for X.Y.0)"
+        type: boolean
+        default: false
+
+jobs:
+  # ---- aarch64 (always) ----------------------------------------------------
+  test-aarch64:
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs cargo rust clippy rustfmt gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel
+      - uses: actions/checkout@v4
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace
+      - name: Release build
+        run: cargo build --locked --release
+
+  rpm-aarch64:
+    needs: test-aarch64
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros
+      - uses: actions/checkout@v4
+      - name: Build the RPM (for a tag also check the version and sign)
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: packaging/ci-rpm.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      # Every run keeps its RPM as a download (unsigned on branches, for
+      # testing right away); for a tag it is the signed one for the release.
+      - name: Keep the RPM
+        uses: actions/upload-artifact@v3
+        with:
+          name: rpm-aarch64
+          path: rpmbuild/RPMS/*/*.rpm
+
+  # Vulnerabilities, licences, sources (deny.toml). Architecture-independent,
+  # runs on the aarch64 runner so nothing waits for x86_64.
+  deny:
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs cargo rust gcc
+      - uses: actions/checkout@v4
+      - name: Install cargo-deny
+        run: cargo install --locked cargo-deny --version 0.22.2
+      - name: cargo deny check
+        run: PATH="$HOME/.cargo/bin:$PATH" cargo deny check
+
+  # ---- x86_64 (only on request, see the header) ----------------------------
+  test-x86_64:
+    if: vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true'
+    runs-on: fedora
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs cargo rust clippy rustfmt gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel
+      - uses: actions/checkout@v4
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace
+      - name: Release build
+        run: cargo build --locked --release
+
+  rpm-x86_64:
+    needs: test-x86_64
+    if: vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true'
+    runs-on: fedora
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros
+      - uses: actions/checkout@v4
+      - name: Build the RPM (for a tag also check the version and sign)
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: packaging/ci-rpm.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      # Every run keeps its RPM as a download (unsigned on branches, for
+      # testing right away); for a tag it is the signed one for the release.
+      - name: Keep the RPM
+        uses: actions/upload-artifact@v3
+        with:
+          name: rpm-x86_64
+          path: rpmbuild/RPMS/*/*.rpm
+
+  # ---- release (tags only) -------------------------------------------------
+  # Without x86_64: aarch64 RPM + deny. With x86_64 requested: waits for
+  # both RPMs. Exactly one of the two jobs runs for a tag.
+  release:
+    needs: [rpm-aarch64, deny]
+    if: startsWith(github.ref, 'refs/tags/v') && !(vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v3
+        with:
+          path: artifacts
+      - name: Checksums, registry, release
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+          PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_number }}
+          TAG: ${{ github.ref_name }}
+          REQUIRE_X86: "0"
+        run: packaging/ci-release.sh artifacts
+
+  release-with-x86_64:
+    needs: [rpm-x86_64, rpm-aarch64, deny]
+    if: startsWith(github.ref, 'refs/tags/v') && (vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v3
+        with:
+          path: artifacts
+      - name: Checksums, registry, release
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+          PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_number }}
+          TAG: ${{ github.ref_name }}
+          REQUIRE_X86: "1"
+        run: packaging/ci-release.sh artifacts
+
+  # ---- GitHub copy (releases X.Y.0, or on request) -------------------------
+  # After the release; one of the two runs, like the release.
+  github:
+    needs: [release]
+    if: startsWith(github.ref, 'refs/tags/v') && (endsWith(github.ref_name, '.0') || github.event.inputs.github == 'true')
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Copy the release to GitHub
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ vars.GH_REPO || 'robrec/DESFireVault' }}
+          GH_DEPLOY_KEY: ${{ secrets.GH_DEPLOY_KEY }}
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: packaging/ci-github.sh
+
+  github-with-x86_64:
+    needs: [release-with-x86_64]
+    if: startsWith(github.ref, 'refs/tags/v') && (endsWith(github.ref_name, '.0') || github.event.inputs.github == 'true')
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Copy the release to GitHub
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ vars.GH_REPO || 'robrec/DESFireVault' }}
+          GH_DEPLOY_KEY: ${{ secrets.GH_DEPLOY_KEY }}
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+        run: packaging/ci-github.sh

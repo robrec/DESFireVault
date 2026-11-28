@@ -1,0 +1,11 @@
+[package]
+name = "observers"
+description = "Warns when someone may be watching: screen sharing/recording, remote desktop, X11, keyloggers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = "1"

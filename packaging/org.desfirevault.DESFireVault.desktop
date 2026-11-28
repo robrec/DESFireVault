@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DESFireVault
+GenericName=Secret Vault on NFC Cards
+Comment=Store seeds and passphrases encrypted on MIFARE DESFire cards and implants
+Exec=desfirevault-gui
+Icon=security-high
+Terminal=false
+Categories=Qt;KDE;Utility;Security;
+Keywords=seed;bip39;wallet;nfc;desfire;yubikey;fido2;vault;
+StartupNotify=true

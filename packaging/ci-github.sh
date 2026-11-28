@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Copy one release to the private GitHub repository: the files of the tag
+# as ONE commit without the development history (snapshot), the tag, and
+# a GitHub release with the signed RPMs, SHA256SUMS(.asc) and the public
+# key taken from the Gitea release of that tag.
+#
+# GitHub's main is a chain of these snapshots, one commit per copied
+# release (parent = the previous snapshot). Author and committer are
+# neutral ("DESFireVault release"), so no personal data from the Gitea
+# history ends up on GitHub. Never forces: if GitHub's main is not a
+# snapshot chain we made, the push fails and nothing is overwritten.
+#
+# Environment:
+#   TAG            release tag, e.g. v1.1.0 (its Gitea release must exist)
+#   GH_REPO        owner/name on GitHub
+#   GH_DEPLOY_KEY  deploy key with write access (git push over SSH)
+#   GH_PUSH_TOKEN  fine-grained token, "Contents: Read and write" on that
+#                  repository (GitHub release and its files)
+#   API, TOKEN     Gitea API of this repository and a token to read it
+# Needs a clone with the tag (actions/checkout, fetch-depth: 0).
+
+set -euo pipefail
+for v in TAG GH_REPO GH_DEPLOY_KEY GH_PUSH_TOKEN API TOKEN; do
+    [ -n "${!v:-}" ] || { echo "$v is not set" >&2; exit 1; }
+done
+version="${TAG#v}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Secrets may lose the final newline or carry CRs; ssh needs both right.
+printf '%s\n' "$GH_DEPLOY_KEY" | tr -d '\r' > "$work/key"
+chmod 600 "$work/key"
+# GitHub's published host key (SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU).
+echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$work/known_hosts"
+export GIT_SSH_COMMAND="ssh -i $work/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$work/known_hosts -o StrictHostKeyChecking=yes"
+url="git@github.com:${GH_REPO}.git"
+gh_api="https://api.github.com/repos/${GH_REPO}"
+gh() {
+    curl -fsS -H "Authorization: Bearer ${GH_PUSH_TOKEN}" \
+         -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"
+}
+
+# 1. Files of the Gitea release (fail early, before anything is pushed).
+mkdir "$work/assets"
+curl -fsS -H "Authorization: token ${TOKEN}" "${API}/releases/tags/${TAG}" > "$work/release.json" \
+    || { echo "no Gitea release for ${TAG} - copy only released tags" >&2; exit 1; }
+jq -r '.assets[] | "\(.name)\t\(.browser_download_url)"' "$work/release.json" |
+while IFS=$'\t' read -r name link; do
+    curl -fsSL -H "Authorization: token ${TOKEN}" -o "$work/assets/$name" "$link"
+done
+compgen -G "$work/assets/*.rpm" >/dev/null || { echo "the Gitea release has no RPMs" >&2; exit 1; }
+(cd "$work/assets" && sha256sum -c --quiet SHA256SUMS)
+# The token works for this repository (else stop before pushing).
+gh "$gh_api" > /dev/null
+
+# 2. Snapshot commit on top of the previous one.
+git fetch --quiet --tags origin
+tree=$(git rev-parse "refs/tags/${TAG}^{tree}")
+parent=""
+prev_version=""
+if git fetch --quiet "$url" "+refs/heads/main:refs/remotes/github/main" 2>/dev/null; then
+    parent=$(git rev-parse refs/remotes/github/main)
+    prev_version=$(git log -1 --format=%s "$parent" | sed -n 's/^DESFireVault \([0-9][0-9.]*\)$/\1/p')
+    if [ -z "$prev_version" ]; then
+        echo "GitHub's main does not end in a release snapshot (\"DESFireVault X.Y.Z\"); not touching it" >&2
+        exit 1
+    fi
+fi
+if [ -n "$prev_version" ] && [ "$(printf '%s\n%s\n' "$prev_version" "$version" | sort -V | tail -1)" != "$version" ]; then
+    echo "GitHub already has ${prev_version}, newer than ${version}" >&2
+    exit 1
+fi
+
+# Changelog entries of the RPM spec since the previous snapshot (only the
+# version of each heading: the heading also names the packager).
+git show "refs/tags/${TAG}:packaging/desfirevault.spec" |
+    awk -v prev="$prev_version" '
+        /^%changelog/ { on = 1; next }
+        on && /^\* / { v = $NF; sub(/-[0-9]+$/, "", v); if (v == prev) exit; print "**" v "**"; next }
+        on { print }' > "$work/changes"
+
+if [ -n "$parent" ] && [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
+    commit="$parent"
+    echo "GitHub's main already has the files of ${TAG}"
+else
+    date=$(git log -1 --format=%aI "refs/tags/${TAG}")
+    msg=$(printf 'DESFireVault %s\n\nRelease snapshot, without the development history.\n\n%s\n' "$version" "$(cat "$work/changes")")
+    commit=$(GIT_AUTHOR_NAME="DESFireVault release" GIT_AUTHOR_EMAIL="release@desfirevault.invalid" \
+             GIT_COMMITTER_NAME="DESFireVault release" GIT_COMMITTER_EMAIL="release@desfirevault.invalid" \
+             GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+             git commit-tree "$tree" ${parent:+-p "$parent"} -m "$msg")
+fi
+git push "$url" "${commit}:refs/heads/main" "${commit}:refs/tags/${TAG}"
+
+# 3. GitHub release with the files.
+if gh "${gh_api}/releases/tags/${TAG}" > /dev/null 2>&1; then
+    echo "GitHub release ${TAG} exists already; files not uploaded again"
+else
+    fpr=$(gpg --with-colons --show-keys "$work/assets/RPM-GPG-KEY-desfirevault" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
+    body=$(printf 'DESFireVault %s.\n\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n\n### Changes\n%s\n' \
+        "$version" "$fpr" "$(cat "$work/changes")")
+    id=$(jq -n --arg tag "$TAG" --arg name "DESFireVault ${version}" --arg body "$body" \
+            '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}' |
+         gh -X POST "${gh_api}/releases" -d @- | jq -r .id)
+    for f in "$work/assets"/*; do
+        echo "Attaching $(basename "$f")"
+        gh -X POST -H "Content-Type: application/octet-stream" --data-binary @"$f" -o /dev/null \
+           "https://uploads.github.com/repos/${GH_REPO}/releases/${id}/assets?name=$(basename "$f")"
+    done
+fi
+echo "Copied ${TAG} to github.com/${GH_REPO} (snapshot $(git rev-parse --short "$commit"))"

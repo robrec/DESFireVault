@@ -1,0 +1,12 @@
+# DESFireVault: let the logged-in user use a Proxmark3 (no dialout group
+# needed) and keep ModemManager away from it (it can break flashing and
+# disturbs the serial protocol).
+ACTION!="add|change", GOTO="desfirevault_pm3_end"
+SUBSYSTEM!="tty", GOTO="desfirevault_pm3_end"
+
+# Proxmark3 (RDV4, Easy, ...), Proxmark3 bootloader, Proxmark5
+ATTRS{idVendor}=="9ac4", ATTRS{idProduct}=="4b8f", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"
+ATTRS{idVendor}=="2d2d", ATTRS{idProduct}=="504d", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"
+ATTRS{idVendor}=="502d", ATTRS{idProduct}=="502d", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"
+
+LABEL="desfirevault_pm3_end"
