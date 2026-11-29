@@ -45,14 +45,9 @@ Kirigami.ScrollablePage {
                 text: "Bartzi"
             }
             Kirigami.UrlButton {
-                Kirigami.FormData.label: qsTr("E-mail:")
-                text: "desfirevault@weiss-es.net"
-                url: "mailto:desfirevault@weiss-es.net"
-            }
-            Kirigami.UrlButton {
-                Kirigami.FormData.label: qsTr("Matrix:")
-                text: "bartzi@hbme.sh"
-                url: "https://matrix.to/#/@bartzi:hbme.sh"
+                Kirigami.FormData.label: qsTr("Matrix room:")
+                text: "#desfirevault:hbme.sh"
+                url: "https://matrix.to/#/%23desfirevault:hbme.sh"
             }
             Kirigami.UrlButton {
                 Kirigami.FormData.label: qsTr("Source code:")
@@ -81,11 +76,11 @@ Kirigami.ScrollablePage {
             spacing: Kirigami.Units.largeSpacing
             Kirigami.UrlButton {
                 text: qsTr("Cryptography and formats")
-                url: page.gitUrl + "/src/branch/main/docs/KRYPTO.md"
+                url: page.gitUrl + "/src/branch/main/docs/CRYPTO.md"
             }
             Kirigami.UrlButton {
                 text: qsTr("Security features per card type")
-                url: page.gitUrl + "/src/branch/main/docs/SICHERHEITSFUNKTIONEN.md"
+                url: page.gitUrl + "/src/branch/main/docs/SECURITY-FEATURES.md"
             }
             Kirigami.UrlButton {
                 text: qsTr("Changes per version")

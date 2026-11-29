@@ -476,11 +476,22 @@ Kirigami.ScrollablePage {
             copyPicc.checked = false;
             sourceKey.text = "";
             targetKey.text = "";
+            // PICC keys are passwords by default, hex is the exception; a new
+            // card of the factory key type gets the factory key preselected
+            // (used only when "Copy now" is pressed, never tried on its own).
+            sourceIsPassword.checked = true;
+            targetIsPassword.checked = true;
+            targetFactory.checked = true;
             randomUid.checked = false;
             open();
         }
         function keyHex(field, isPassword) {
             return isPassword.checked ? page.backend.piccKeyFromPassword(field.text) : field.text.replace(/\s/g, "");
+        }
+        // DES factory key of a new card: 16 zero bytes (NXP data sheet).
+        readonly property string factoryKey: "00000000000000000000000000000000"
+        function targetKeyHex() {
+            return targetFactory.visible && targetFactory.checked ? factoryKey : keyHex(targetKey, targetIsPassword);
         }
         function targetText() {
             const t = cloneDialog.target;
@@ -517,10 +528,10 @@ Kirigami.ScrollablePage {
                 text: qsTr("Copy now")
                 icon.name: "edit-copy"
                 enabled: !page.backend.busy && cloneDialog.target !== null && cloneDialog.target.state === "ready"
-                    && (!cloneDialog.needTargetKey || cloneDialog.keyHex(targetKey, targetIsPassword).length >= 16)
+                    && (!cloneDialog.needTargetKey || cloneDialog.targetKeyHex().length >= 16)
                 onTriggered: {
                     cloneDialog.error = "";
-                    page.backend.cloneRun(cloneDialog.needTargetKey ? cloneDialog.keyHex(targetKey, targetIsPassword) : "", randomUid.checked);
+                    page.backend.cloneRun(cloneDialog.needTargetKey ? cloneDialog.targetKeyHex() : "", randomUid.checked);
                 }
             },
             Kirigami.Action {
@@ -574,27 +585,34 @@ Kirigami.ScrollablePage {
                         : Kirigami.Theme.textColor
                     text: cloneDialog.targetText()
                 }
+                readonly property bool askTargetKey: cloneDialog.needTargetKey && cloneDialog.target !== null && cloneDialog.target.state === "ready"
+                QQC2.CheckBox {
+                    id: targetFactory
+                    visible: parent.askTargetKey && cloneDialog.target.factoryKeyType
+                    Layout.fillWidth: true
+                    text: qsTr("Factory key (16 zero bytes, as delivered)")
+                }
+                QQC2.Label {
+                    visible: targetFactory.visible
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    opacity: 0.8
+                    text: qsTr("A card in factory state has a DES key of 16 zero bytes (NXP data sheet). If the key was changed, choose password or hex key. The card is only asked once you confirm.")
+                }
                 Kirigami.PasswordField {
                     id: targetKey
-                    visible: cloneDialog.needTargetKey && cloneDialog.target !== null && cloneDialog.target.state === "ready"
+                    visible: parent.askTargetKey && !(targetFactory.visible && targetFactory.checked)
                     Layout.fillWidth: true
                     placeholderText: targetIsPassword.checked ? qsTr("Password of the new card's PICC master key") : qsTr("Current PICC master key of the new card (hex)")
                 }
                 QQC2.CheckBox {
                     id: targetIsPassword
-                    visible: targetKey.visible && cloneDialog.target && !cloneDialog.target.factoryKeyType
+                    visible: targetKey.visible
                     text: qsTr("The new card's key was derived from a password")
-                }
-                QQC2.Label {
-                    visible: targetKey.visible && cloneDialog.target && cloneDialog.target.factoryKeyType
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    opacity: 0.8
-                    text: qsTr("A card in factory state has a DES key of 16 zero bytes (NXP data sheet): type 32 zeros if it was never changed. DESFireVault never tries it on its own.")
                 }
                 QQC2.CheckBox {
                     id: randomUid
-                    visible: targetKey.visible && cloneDialog.source && cloneDialog.source.randomUid
+                    visible: parent.askTargetKey && cloneDialog.source && cloneDialog.source.randomUid
                     Layout.fillWidth: true
                     text: qsTr("Switch the random UID on, like on the original (permanent, cannot be undone)")
                 }

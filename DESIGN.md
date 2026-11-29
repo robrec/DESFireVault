@@ -1,660 +1,675 @@
 # DESFireVault – Design
 
-Stand: 2026-11-28 – CLI, KDE-App, FIDO2 per USB und CI/CD lauffähig; offene
-Punkte am Ende.
+As of version 1.2.1 (2026-11-29) – CLI, KDE app, FIDO2 over USB and CI/CD
+working; open points at the end. Byte-exact formats: [docs/CRYPTO.md](docs/CRYPTO.md).
 
-## Zweck
+## Purpose
 
-DESFireVault speichert die wichtigsten Geheimnisse eines Menschen – BIP39-Seeds,
-Passphrasen, Krypto-Master-Seeds – passwortgeschützt auf einer MIFARE DESFire
-Karte oder einem DESFire-NFC-Implantat. Einsatzfälle:
+DESFireVault stores a person's most important secrets – BIP39 seeds,
+passphrases, crypto master seeds – password-protected on a MIFARE DESFire
+card or a DESFire NFC implant. Use cases:
 
-- **Backup-Karte**, die sicher verwahrt wird.
-- **Implantat**, das man immer bei sich trägt.
+- a **backup card** that is kept in a safe place;
+- an **implant** that you always carry with you.
 
-Zielplattformen:
+Target platforms:
 
-- Linux x86_64 und aarch64 (Desktop/Laptop).
-- **Flipper One** (aarch64, Flipper OS / Debian). Der Flipper One hat kein NFC;
-  ein Proxmark3 wird per USB-C angeschlossen. Später soll die App über das
-  Display des Flipper One bedienbar sein.
+- Linux x86_64 and aarch64 (desktop/laptop).
+- **Flipper One** (aarch64, Flipper OS / Debian). The Flipper One has no NFC;
+  a Proxmark3 is connected over USB-C. Later the app should be usable on the
+  Flipper One's display.
 
-Referenz-Hardware: Proxmark3 Easy (512 KB), MIFARE DESFire EV3 8K.
+Reference hardware: Proxmark3 Easy (512 KB), MIFARE DESFire EV3 8K.
 
-## Grundsätze
+## Principles
 
-1. **Der Nutzer ist verantwortlich, nicht das Tool.** Alles, was eine Karte
-   dauerhaft verändert, ist Opt-in, wird vorher erklärt und muss bestätigt werden.
-2. **Keine fest einprogrammierten Schlüssel.** Das Tool verwendet nie
-   selbstständig einen Default- oder Hersteller-Key. Die Kartenschlüssel werden
-   aus dem zufälligen Tresor-Schlüssel (DEK) abgeleitet, den nur die
-   Schlüsselplätze des Nutzers (Passwort, FIDO2-Key, Recovery-Key) freigeben;
-   ein PICC-Masterkey wird immer vom Nutzer eingegeben. Einzige Ausnahme ist der
-   Null-Schlüssel einer *frisch angelegten* Anwendung (NXP-Spezifikation), der
-   im selben Ablauf sofort ersetzt wird.
-3. **Zwei Schutzschichten.** Die Karte (AES-128) regelt den Zugriff; der Inhalt
-   ist zusätzlich auf dem Host mit 256 Bit verschlüsselt. Ein Fehler oder Angriff
-   auf eine Schicht allein legt den Seed nicht offen.
-4. **Geheimnisse verlassen nie unkontrolliert den Speicher.** Keine Logs, keine
-   Kommandozeilen-Argumente, keine History; Speicher wird nach Gebrauch genullt.
-5. **Logik und Oberfläche sind getrennt**, damit CLI, TUI und später die
-   Flipper-One-Oberfläche denselben Kern nutzen.
+1. **The user is responsible, not the tool.** Everything that permanently
+   changes a card is opt-in, explained beforehand and has to be confirmed.
+2. **No hard-coded keys.** The tool never uses a default or manufacturer key
+   on its own. The card keys are derived from the random vault key (DEK),
+   which only the user's key slots (password, FIDO2 key, recovery key)
+   release; a PICC master key always comes from the user (on a factory card
+   the factory key is preselected in the dialog, but the card is asked only
+   after the user confirms). The only exception is the zero key of a
+   *freshly created* application (NXP specification), which is replaced at
+   once in the same flow.
+3. **Two layers of protection.** The card (AES-128) controls access; the
+   content is additionally encrypted on the host with 256 bits. A flaw in or
+   an attack on one layer alone does not expose the seed.
+4. **Secrets never leave memory uncontrolled.** No logs, no command-line
+   arguments, no history; memory is zeroed after use.
+5. **Logic and user interface are separate**, so that CLI, TUI and later the
+   Flipper One interface share the same core.
 
-## Architektur
+## Architecture
 
-### Rust-Workspace
+### Rust workspace
 
 ```
 crates/
-  desfire/      DESFire-Protokoll über den Trait `Transport`:
-                AuthenticateEV2First + EV2 Secure Messaging, AuthenticateAES +
-                EV1 Secure Messaging (Fallback), Anwendungen, Schlüssel,
-                Dateien, Transaktionen; Software-Karte (`mock`) für Tests
-  pm3/          Proxmark3-USB-Treiber (NG-Frames), implementiert `Transport`
-  fido2/        CTAP2-Client (hmac-secret): USB-HID (CTAPHID über hidraw) und
-                NFC (ISO 7816, derselbe `Transport`); Software-Authenticator
-  vault/        Tresor-Format, Schlüsselplätze, KDF, Einträge, FIDO2-Plätze,
-                gehärteter Speicher, Kartenabläufe mit Wiederholung
-  observers/    Warnung vor Mitschauen (Bildschirmfreigabe, Keylogger …)
-  netguard/     Netzwerk aus, solange ein Tresor offen ist (NetworkManager)
-  sshagent/     SSH-Keys in den laufenden SSH-Agent und wieder heraus
-  cli/          Kommandozeile `desfirevault`
-  gui/          KDE-App `desfirevault-gui` (Kirigami/QML über cxx-qt)
-packaging/      RPM-Spec, Build-/Signier-Skripte, udev-Regel, .desktop
-scripts/        firmware_updater, format_dev_card
-plasma/         (geplant) Plasma-Applet nach Vorbild plasma-vault
+  desfire/      DESFire protocol over the trait `Transport`:
+                AuthenticateEV2First + EV2 secure messaging, AuthenticateAES +
+                EV1 secure messaging (fallback), applications, keys, files,
+                transactions; software card (`mock`) for tests
+  pm3/          Proxmark3 USB driver (NG frames), implements `Transport`
+  fido2/        CTAP2 client (hmac-secret): USB HID (CTAPHID over hidraw) and
+                NFC (ISO 7816, the same `Transport`); software authenticator
+  vault/        vault format, key slots, KDF, entries, FIDO2 slots, hardened
+                memory, card flows with retries
+  observers/    warning about onlookers (screen sharing, keyloggers …)
+  netguard/     network off while a vault is open (NetworkManager)
+  sshagent/     SSH keys into the running SSH agent and out again
+  cli/          command line `desfirevault`
+  gui/          KDE app `desfirevault-gui` (Kirigami/QML via cxx-qt)
+packaging/      RPM spec, build/signing scripts, udev rule, .desktop
+scripts/        firmware_updater, format_dev_card, dfv_open.py, make_tray_icons.py
+docs/           CRYPTO.md, SECURITY-FEATURES.md, test vectors
+plasma/         (planned) Plasma applet modelled on plasma-vault
 ```
 
-Warum nicht den pm3-Client fernsteuern? Schlüssel stünden in `argv` (`ps`),
-in der pm3-History und in den Logs, und Ausgaben müssten aus Text geparst werden.
-Die Proxmark3-Firmware reicht nur ISO 14443-4 APDUs durch
-(`CMD_HF_ISO14443A_READER` + `ISO14A_APDU`); die DESFire-Krypto läuft ohnehin
-auf dem Host. Der pm3-Client dient nur als unabhängige Gegenprobe beim Testen.
+Why not remote-control the pm3 client? Keys would be in `argv` (`ps`), in
+the pm3 history and in the logs, and output would have to be parsed from
+text. The Proxmark3 firmware only passes ISO 14443-4 APDUs through
+(`CMD_HF_ISO14443A_READER` + `ISO14A_APDU`); the DESFire crypto runs on the
+host anyway. The pm3 client only serves as an independent cross-check when
+testing.
 
-### Oberfläche (KDE)
+### User interface (KDE)
 
-Vorbild ist plasma-vault: ein Applet im System-Tray, Assistenten und Dialoge
-im KDE-Stil (Kirigami / Plasma-Komponenten).
+The model is plasma-vault: an applet in the system tray, wizards and dialogs
+in KDE style (Kirigami / Plasma components).
 
 ```
- plasmashell                         desfirevault (eigener, gehärteter Prozess)
+ plasmashell                         desfirevault (own, hardened process)
 ┌──────────────────────┐   D-Bus    ┌──────────────────────────────────────────┐
-│ Plasma-Applet (QML)  │◄──────────►│ Dienst: Proxmark3, Kartenerkennung,       │
-│ - Kartenstatus       │  nur Status│         Tresor-Logik, Krypto              │
-│ - Eintragsnamen      │  + Befehle │ Fenster (Kirigami):                       │
-│ - "Entsperren",      │  NIE       │  - Passwort / FIDO2-PIN                   │
-│   "Hinzufügen", ...  │  Geheimnisse│  - Einträge anzeigen, hinzufügen, prüfen │
+│ Plasma applet (QML)  │◄──────────►│ service: Proxmark3, card detection,       │
+│ - card state         │ only state │          vault logic, crypto              │
+│ - entry names        │ + commands │ windows (Kirigami):                       │
+│ - "Unlock",          │ NEVER      │  - password / FIDO2 PIN                   │
+│   "Add", ...         │ secrets    │  - show, add, verify entries              │
 └──────────────────────┘            └──────────────────────────────────────────┘
 ```
 
-- **Abweichung von plasma-vault:** Dort gehen Passwörter vom Applet per D-Bus
-  an den Dienst. Den Session-Bus kann jedes Programm desselben Benutzers
-  mitlesen (`dbus-monitor`). Bei uns werden Passwort, PIN und Geheimnisse
-  deshalb ausschließlich in Fenstern des DESFireVault-Prozesses eingegeben und
-  angezeigt. Das Applet sieht nur Status und Eintragsnamen.
-- Ohne KDE (oder auf dem Flipper One) läuft dieselbe Kirigami-Oberfläche als
-  normales bzw. Vollbild-Fenster ohne Applet. Kirigami ist für kleine und
-  mobile Displays gebaut; alle Abläufe sind ohne viel Tippen bedienbar
-  (Auswahllisten, Wortvorschläge, Ja/Nein-Fragen).
-- Empfehlung: unter Wayland betreiben. Unter X11 können andere Programme
-  Tastatur und Bildschirm mitlesen.
+- **Difference from plasma-vault:** there, passwords go from the applet to
+  the service over D-Bus. Any program of the same user can read the session
+  bus (`dbus-monitor`). Here, passwords, PINs and secrets are therefore only
+  entered and shown in windows of the DESFireVault process. The applet only
+  sees state and entry names.
+- Without KDE (or on the Flipper One) the same Kirigami interface runs as a
+  normal or full-screen window without the applet. Kirigami is built for
+  small and mobile displays; all flows work without much typing (choice
+  lists, word suggestions, yes/no questions).
+- Recommendation: run under Wayland. Under X11 other programs can read
+  keyboard and screen.
 
-#### Umsetzung (Stand)
+#### Implementation (current state)
 
-- **cxx-qt 0.10** verbindet Rust und QML; `#[auto_cxx_name]` sorgt für
-  camelCase-Namen in QML. Eine kleine C++-Datei erzeugt die `QApplication`
-  (nicht nur `QGuiApplication`), weil KDEs Qt-Quick-Stil
-  (`qqc2-desktop-style`) sonst nicht greift.
-- **Ein Worker-Thread** besitzt Proxmark3, Karte und entsperrten Tresor. Die
-  Oberfläche schickt nur Befehle und bekommt Zustand (Kartenzustand, UID,
-  Eintragsnamen, Kapazität) und Ergebnisse zurück. Geheimnisse gehen nur beim
-  Öffnen eines Eintrags an die Oberfläche (Anzeige 30 s, dann verworfen).
-- **Karte weg ≠ gesperrt:** Ein entsperrter Tresor bleibt offen, wenn
-  Karte oder Leser fehlen; die Karte wird nur zum Lesen/Schreiben gebraucht.
-  Oben steht dann ein Hinweis. Ein Schreib- oder Lesezugriff wartet bis zu
-  15 s auf die Karte („Legen Sie die Karte auf …“) und nimmt mit offenem
-  Tresor nur dessen eigene Karte an (UID-Vergleich).
-- **Automatisch sperren:** „Sperren“, 5 Minuten Inaktivität (auch über einen
-  Ruhezustand hinweg gezählt; ausgesetzt, solange SSH-Keys im Agent sind und
-  die Karte aufliegt), gesperrter Bildschirm
-  (`org.freedesktop.ScreenSaver.GetActive` bzw. logind `LockedHint`, Plasma
-  sperrt auch beim Zuklappen) und eine andere Karte auf dem Leser.
-- **Meldungen** stehen immer oben als Banner (Erfolg blendet aus, Fehler
-  bleiben); „Key berühren“ und Kartenarbeit erscheinen als zentriertes,
-  modales Popup in der Overlay-Ebene über allen Dialogen (als einfaches
-  Element des Fensters lag es hinter offenen Dialogen, Issue #13).
-- **Tray-Icon** über `Qt.labs.platform` (auf Plasma ein StatusNotifierItem);
-  optional Start bei der Anmeldung nur im Tray (s. unten). Eigene
-  SVG-Symbole (`crates/gui/icons`, erzeugt von `scripts/make_tray_icons.py`,
-  per `qrc_resources` neben den QML-Dateien): Schild grau/grün/orange für
-  kein Tresor/gesperrt/entsperrt, Abzeichen für kein Leser (✕), leere Karte
-  (+), Problem (!), Karte weg (–). Tooltip mit Zustand in Worten.
-  Benachrichtigungen über `SystemTrayIcon.showMessage` (auf Plasma
-  org.freedesktop.Notifications), nur wenn das Fenster nicht im Vordergrund
-  ist und nicht in den ersten 4 s nach dem Start; Klick öffnet das Fenster
-  (Issue #12). Laufzeit braucht `qt6-qtsvg`.
-- **Grenzen:** Text aus Qt-Eingabefeldern liegt intern als nicht nullbare
-  Kopie vor. `PR_SET_DUMPABLE=0` verhindert, dass sich die App beim
-  Desktop-Portal registriert (Meldung „Could not register app ID“) – gewollt.
-  Kirigami-Warnungen beim Seitenwechsel stammen aus Kirigami selbst.
-- **Übersetzung:** ein Katalog `crates/gui/i18n/de.txt` für alle QML-Texte
-  (ein `QTranslator` in `cpp/app.cpp` fragt über cxx den Rust-Teil) und für
-  die Meldungen aus Rust, Fehlertexte der Bibliotheken und Kartendaten.
-  Meldungen mit Werten stehen als Vorlage mit `{}` im Katalog; die Werte
-  werden mitübersetzt. Sprache: `DESFIREVAULT_LANG`, `LANGUAGE`, `LC_ALL`,
-  `LC_MESSAGES`, `LANG` (erste gesetzte zählt, `de*` = Deutsch). Tests
-  prüfen, dass jeder `qsTr`-Text übersetzt ist und die Platzhalter passen.
-  Kein Qt Linguist nötig (auch nicht in der CI).
+- **cxx-qt 0.10** connects Rust and QML; `#[auto_cxx_name]` gives camelCase
+  names in QML. A small C++ file creates the `QApplication` (not just a
+  `QGuiApplication`), because KDE's Qt Quick style (`qqc2-desktop-style`)
+  does not apply otherwise.
+- **One worker thread** owns the Proxmark3, the card and the unlocked vault.
+  The interface only sends commands and gets state (card state, UID, entry
+  names, capacity) and results back. Secrets go to the interface only when
+  an entry is opened (shown for 30 s, then discarded).
+- **Card gone ≠ locked:** an unlocked vault stays open when card or reader
+  are missing; the card is only needed for reading/writing. A notice shows at
+  the top. A read or write waits up to 15 s for the card ("Place the card
+  …") and, with a vault open, accepts only that vault's own card (UID
+  comparison).
+- **Automatic locking:** "Lock", 5 minutes of inactivity (counted across
+  suspend as well; paused while SSH keys are in the agent and the card is on
+  the reader), a locked screen (`org.freedesktop.ScreenSaver.GetActive` or
+  logind `LockedHint`; Plasma also locks when the lid is closed) and another
+  card on the reader.
+- **Messages** always appear as a banner at the top (success fades out,
+  errors stay); "touch the key" and card work appear as a centred, modal
+  popup in the overlay layer above all dialogs (as a plain element of the
+  window it was behind open dialogs, issue #13).
+- **Tray icon** via `Qt.labs.platform` (a StatusNotifierItem on Plasma);
+  optionally start at login in the tray only (see below). Own SVG icons
+  (`crates/gui/icons`, generated by `scripts/make_tray_icons.py`, via
+  `qrc_resources` next to the QML files): shield grey/green/orange/blue for
+  no vault/locked/unlocked/SSH agent mode, badges for no reader (✕), empty
+  card (+), problem (!), card away (–). Tooltip with the state in words.
+  Notifications via `SystemTrayIcon.showMessage` (org.freedesktop.Notifications
+  on Plasma), only while the window is not in front and not in the first 4 s
+  after start; a click opens the window (issue #12). Needs `qt6-qtsvg` at
+  runtime. The same script draws the start page picture for "reader ready,
+  no card" (`place-card.svg`: a card coming down onto a reader).
+- **Limits:** text from Qt input fields exists internally as a copy that
+  cannot be zeroed. `PR_SET_DUMPABLE=0` keeps the app from registering with
+  the desktop portal (message "Could not register app ID") – intended.
+  Remaining console warnings: issue #25.
+- **Translation:** one catalogue `crates/gui/i18n/de.txt` for all QML texts
+  (a `QTranslator` in `cpp/app.cpp` asks the Rust side through cxx) and for
+  the messages from Rust, error texts of the libraries and card data.
+  Messages with values are in the catalogue as templates with `{}`; the
+  values are translated as well. Language: `DESFIREVAULT_LANG`, `LANGUAGE`,
+  `LC_ALL`, `LC_MESSAGES`, `LANG` (the first one set counts, `de*` =
+  German). Tests check that every `qsTr` text is translated and the
+  placeholders match. No Qt Linguist needed (not in the CI either).
 
-### Ablauf
+### Flow
 
-1. **Karte auflegen.** Der Dienst erkennt sie und liest den frei lesbaren Kopf.
-   - Kein Tresor: Angebot „Tresor einrichten“ (Schlüsselplätze wählen, s. u.).
-   - Tresor vorhanden: Entsperren mit einem der eingerichteten Schlüsselplätze.
-2. **Nach dem Entsperren:** Liste der Einträge (Name, Typ, Datum). Beim ersten
-   Mal leer, mit „Secret hinzufügen“.
-3. **Hinzufügen:** Typ wählen → Daten eingeben (mit Plausibilitätsprüfung) →
-   Kontrollfragen beantworten → auf die Karte schreiben → zurücklesen und
-   vergleichen → erst dann „gespeichert“.
-4. **Anzeigen:** Inhalt erst beim Öffnen eines Eintrags, automatisches
-   Ausblenden nach kurzer Zeit, keine Zwischenablage als Standard.
-5. **Karte entfernen** sperrt sofort und löscht alle Geheimnisse aus dem Speicher.
+1. **Place the card.** The app detects it and reads the freely readable
+   header.
+   - No vault: offer "Set up vault" (choose key slots, see below) or restore
+     a backup file.
+   - Vault present: unlock with one of the configured key slots (two with
+     two-factor).
+2. **After unlocking:** list of entries (name, type, date). Empty the first
+   time, with "Add secret".
+3. **Adding:** choose a type → enter the data (with plausibility checks) →
+   answer verification questions → write to the card → read back and compare
+   → only then "saved".
+4. **Showing:** content only when an entry is opened, hidden automatically
+   after a short time, no clipboard by default.
+5. **Removing the card** does not lock (see "Card gone ≠ locked"); locking
+   wipes all secrets from memory.
 
-### Eintragstypen
+### Entry types
 
-| Typ | Eingabe / Prüfung | Kontrollfragen |
+| Type | Input / check | Verification questions |
 |---|---|---|
-| BIP39 | 12/15/18/21/24 Wörter, Wortvorschlag nach 3–4 Buchstaben, Wortliste + Prüfsumme | „Welches Wort steht an Position n?“, 4 Antworten zur Auswahl, 3 Fragen |
-| BIP39-Passphrase | getrennter Eintrag (Hinweis: nicht zusammen mit dem Seed ablegen ist sicherer) | zweimal eingeben |
-| Text / Passphrase | Länge, zweimal eingeben | – |
-| SSH-Key | OpenSSH-Format, Fingerprint anzeigen; Ed25519 kompakt gespeichert | „Stimmt dieser Fingerprint?“ |
+| BIP39 | 12/15/18/21/24 words, word suggestions after 3–4 letters, word list + checksum | "Which word is at position n?", 4 answers to choose from, 3 questions |
+| BIP39 passphrase | separate entry (hint: not storing it with the seed is safer) | enter twice |
+| Text / passphrase | length, enter twice | – |
+| SSH key | OpenSSH format, show fingerprint | "Is this the right fingerprint?" |
 
-Später möglich: SLIP39-Shares, xprv, TOTP-Seeds. BIP39 wird kompakt als
-Entropie (16–32 Byte) gespeichert, nicht als Wortliste.
+Possible later (issue #24): SLIP39 shares, Electrum seeds, TOTP seeds,
+recovery codes, xprv. A new entry kind needs care: older versions refuse a
+vault with an unknown kind, so tolerance for unknown kinds has to ship
+first. BIP39 is stored compactly as entropy (16–32 bytes), not as a word
+list.
 
-Kapazität: Backup-Dateien belegen intern den doppelten Platz. Auf einer EV3 8K
-bleiben damit gut 3,5 KB für Einträge (viele Seeds und Ed25519-Keys, aber kaum
-mehrere RSA-Keys).
+Capacity: backup files take twice their size internally. On an EV3 8K this
+leaves about 3 KB for entries (many seeds and Ed25519 keys, but hardly
+several RSA keys; numbers in the README, "Memory usage on the card").
 
-#### Wer schaut zu? (Issue #3)
+#### Who is watching? (issue #3)
 
-Crate `observers`, alle 2 s im Hintergrund (≈ 40 ms), und vor `show` in der
-CLI. Es prüft, was ein normaler Benutzerprozess sehen kann:
+Crate `observers`, every 2 s in the background (≈ 40 ms), and before `show`
+in the CLI. It checks what a normal user process can see:
 
-| Stufe | Befund |
+| Level | Finding |
 |---|---|
-| Gefahr (rot) | aktive PipeWire-Videoquelle, die keine Kamera ist (Bildschirm wird geteilt/aufgenommen – unter Wayland läuft jede Aufnahme über Portal + PipeWire), samt der App, die sie abnimmt; Fernwartung läuft (krfb, krdpserver, x11vnc, wayvnc, AnyDesk, TeamViewer, RustDesk, Sunshine …); X11-Sitzung oder App als X11-Programm (`QT_QPA_PLATFORM=xcb`); Benutzer in Gruppe `input`; `LD_PRELOAD` |
-| Vorsicht (gelb) | Aufnahmeprogramm läuft (OBS, SimpleScreenRecorder, Kooha …); Kamera in Benutzung; ein Programm dieses Benutzers hält `/dev/input/event*` offen |
-| Info | Mikrofon in Benutzung, Videocall-App offen |
+| danger (red) | active PipeWire video source that is not a camera (the screen is shared/recorded – under Wayland every recording goes through portal + PipeWire), with the app that takes it; remote access running (krfb, krdpserver, x11vnc, wayvnc, AnyDesk, TeamViewer, RustDesk, Sunshine …); X11 session or the app as an X11 program (`QT_QPA_PLATFORM=xcb`); user in the `input` group; `LD_PRELOAD` |
+| caution (yellow) | recording program running (OBS, SimpleScreenRecorder, Kooha …); camera in use; a program of this user holds `/dev/input/event*` open |
+| info | microphone in use, video call app open |
 
-Die App zeigt Gefahr/Vorsicht als dauerhaftes Banner oben, verlangt vor dem
-Anzeigen ein bewusstes „Trotzdem anzeigen“ und blendet ein offenes
-Geheimnis sofort aus, wenn Gefahr auftaucht. **Grenzen:** Root-Schadsoftware,
-Kernel-Keylogger, Hardware-Aufnahme oder eine Handykamera sieht das nicht –
-deshalb zeigt die App nie „sicher“ an, nur Warnungen.
+The app shows danger/caution as a permanent banner at the top, asks for a
+deliberate "Show anyway" before showing, and hides an open secret at once
+when a danger appears. **Limits:** root malware, kernel keyloggers, hardware
+capture or a phone camera are not seen – which is why the app never says
+"safe", it only warns.
 
-#### Netzwerk aus, solange der Tresor offen ist (Issue #1)
+#### Network off while the vault is open (issue #1)
 
-Opt-in pro Tresor: Bit `FLAG_OFFLINE` in einem optionalen Optionsbyte am
-Ende des verschlüsselten Bodys (nach KEK-Tabelle und Namen). Damit reist die
-Option mit der Karte, und niemand ohne Tresorschlüssel kann sie ändern.
-Ältere Versionen lesen den Body weiter (sie ignorieren das Byte, verlieren
-es aber beim Speichern).
+Opt-in per vault: bit `FLAG_OFFLINE` in an optional options byte at the end
+of the encrypted body (after the KEK table and the names). The option thus
+travels with the card, and nobody without the vault key can change it.
+Older versions still read the body (they ignore the byte, but lose it when
+saving).
 
-Ablauf in der App (`worker.rs`): Nach dem Entsperren hält der Worker den
-Tresor als `pending` – keine Einträge in der Ansicht. Die Ansicht meldet
-`offlineStep = "confirm"`, `Main.qml` zeigt ein nicht wegklickbares Fenster.
-„Weiter“ → `netguard::disconnect()` (`nmcli networking off`; Polkit erlaubt
-das dem angemeldeten Benutzer standardmäßig) → `wait_offline(10 s)`: keine
-Default-Route mehr in `/proc/net/route` und `/proc/net/ipv6_route` (außer
-`lo` und IPv6-Reject-Routen). Erst dann ist der Tresor offen. Scheitert das,
-`offlineStep = "failed"` mit Grund, Auswahl „Sperren“ oder „Trotzdem öffnen“.
-Während der Tresor offen ist, prüft der Worker alle 2 s die Routen und meldet
-`networkBack`. Jedes Schließen (Sperren, Inaktivität, Bildschirmsperre,
-andere Karte, Löschen, Formatieren) gibt das `Offline`-Objekt frei.
+Flow in the app (`worker.rs`): after unlocking, the worker holds the vault
+as `pending` – no entries in the view. The view reports
+`offlineStep = "confirm"`, `Main.qml` shows a window that cannot be clicked
+away. "Continue" → `netguard::disconnect()` (`nmcli networking off`; polkit
+allows this to the logged-in user by default) → `wait_offline(10 s)`: no
+default route left in `/proc/net/route` and `/proc/net/ipv6_route` (except
+`lo` and IPv6 reject routes). Only then is the vault open. If that fails,
+`offlineStep = "failed"` with the reason, choice of "Lock" or "Open anyway".
+While the vault is open, the worker checks the routes every 2 s and reports
+`networkBack`. Every close (lock, inactivity, screen lock, another card,
+delete, format) releases the `Offline` object.
 
-Wiederherstellung (`netguard`): NetworkManager speichert den Schalter
-dauerhaft, also darf ein Absturz den Rechner nicht offline lassen. Vor dem
-Ausschalten trägt sich der Prozess als „pid starttime“ in
-`$XDG_STATE_HOME/desfirevault/network-off` ein (die Startzeit unterscheidet
-wiederverwendete PIDs). Freigabe entfernt den Eintrag; der letzte lebende
-Eintrag schaltet das Netzwerk wieder ein (mehrere Instanzen teilen sich die
-Sperre). War das Netzwerk schon aus und gibt es keine Markierung, bleibt es
-aus. `restore_stale()` beim Start von App und CLI räumt Einträge toter
-Prozesse auf und schaltet ein; `release()` am Ende von `main` (die App wartet
-nicht auf den Worker-Thread); `release_on_termination()` blockiert SIGTERM,
-SIGINT, SIGHUP in allen Threads und behandelt sie in einem eigenen Thread
-(Abmelden, Strg-C). Bei `panic = "abort"` oder SIGKILL hilft nur der nächste
-Start.
+Recovery (`netguard`): NetworkManager stores the switch permanently, so a
+crash must not leave the computer offline. Before switching off, the process
+registers as "pid starttime" in `$XDG_STATE_HOME/desfirevault/network-off`
+(the start time tells reused PIDs apart). Releasing removes the entry; the
+last living entry switches the network back on (several instances share the
+lock). If the network was off already and there is no marker, it stays off.
+`restore_stale()` at the start of app and CLI cleans up entries of dead
+processes and switches on; `release()` at the end of `main` (the app does
+not wait for the worker thread); `release_on_termination()` blocks SIGTERM,
+SIGINT and SIGHUP in all threads and handles them in a thread of its own
+(logout, Ctrl-C). With `panic = "abort"` or SIGKILL only the next start
+helps.
 
-CLI: `desfirevault offline on|off`; `show` trennt das Netzwerk nur für die
-Anzeige (Rückfrage, Enter bringt es zurück).
+CLI: `desfirevault offline on|off`; `show` disconnects the network only for
+the display (asks first, Enter brings it back).
 
-Grenzen: nur NetworkManager (ohne ihn: Fehlermeldung, „Trotzdem öffnen“);
-nicht verwaltete Schnittstellen werden nur erkannt, nicht getrennt;
-Bluetooth bleibt an. Getestet: Logik von `netguard` gegen einen
-Software-Schalter, Optionsbyte gegen Software- und echte EV3 (#1dev,
-`dev-vault-selftest`). Das echte Ausschalten nicht automatisch (es trennt
-den Testrechner).
+Limits: NetworkManager only (without it: error message, "Open anyway");
+unmanaged interfaces are only detected, not disconnected; Bluetooth stays
+on. Tested: the logic of `netguard` against a software switch, the options
+byte against a software card and a real EV3 (#1dev, `dev-vault-selftest`).
+The real switching off is not tested automatically (it would disconnect the
+test machine).
 
-#### SSH-Keys im SSH-Agent (Issues #2, #17)
+#### SSH keys in the SSH agent (issues #2, #17)
 
-Ein Key kommt nur in den Agent, wenn der Nutzer ihn im entsperrten Tresor
-beim Eintrag startet (`Cmd::AgentStart`); das schaltet den **Agent-Modus**
-ein: Der Tresor ist zum Lesen gesperrt, bis der Agent endet. Die Oberfläche
-zeigt dann die Seite `AgentPage.qml` (nur Namen der SSH-Einträge, Keys dazu-
-oder herausnehmen, „beenden und sperren“), Tresor- und Karteneinstellungen
-sind gesperrt; der Worker lehnt zusätzlich jeden Befehl außer Sperren,
-Agent-Befehlen und der lesenden Karteninfo ab. `AgentStop` sperrt den
-Tresor ganz – sonst könnte jeder am Rechner den Agent beenden und dann lesen.
-Die frühere dauerhafte Auswahl im Body (Liste der Eintrags-IDs, 1.0.4) wird
-nicht mehr benutzt; das Format liest sie weiter.
+A key goes into the agent only when the user starts it at the entry in the
+unlocked vault (`Cmd::AgentStart`); this switches on **agent mode**: the
+vault is locked for reading until the agent ends. The interface then shows
+the page `AgentPage.qml` (only names of the SSH entries, add or take out
+keys, "end and lock"), vault and card settings are locked; on top of that
+the worker refuses every command except lock, agent commands and the
+read-only card info. `AgentStop` locks the vault completely – otherwise
+anyone at the computer could end the agent and then read. The earlier
+permanent selection in the body (list of entry IDs, 1.0.4) is no longer
+used; the format still reads it.
 
-Worker (`sync_agent`, nach jedem Befehl und alle 2 s): Soll-Zustand = die im
-Agent-Modus gewählten Keys, wenn der Tresor offen ist (nicht `pending`, also
-erst nach der Netzwerktrennung) **und** die Karte da ist; sonst keiner. „Karte da“
-für den Agent: Leser verbunden und weniger als 5 Fehlversuche in Folge
-(`AGENT_MISSES`, ≈ 10 s) – großzügiger als die Anzeige (3), weil einzelne
-Abfragen, besonders bei Implantaten, danebengehen. Ein Key, der nicht
-hinzukam (Passphrase abgebrochen, falsch), wird erst nach Wiederauflegen der
-Karte oder erneutem Einschalten wieder versucht, sonst fragte `ksshaskpass`
-alle 2 s. Solange Keys geladen sind und die Karte da ist, entfällt die
-Inaktivitätssperre (nur im Agent-Modus); Bildschirmsperre und Kartenwechsel
-sperren weiter.
+Worker (`sync_agent`, after every command and every 2 s): target state = the
+keys chosen in agent mode if the vault is open (not `pending`, i.e. only
+after the network disconnect) **and** the card is present; otherwise none.
+"Card present" for the agent: reader connected and fewer than 5 failed polls
+in a row (`AGENT_MISSES`, ≈ 10 s) – more generous than the display (3),
+because single polls miss, especially with implants. A key that did not go
+in (passphrase cancelled or wrong) is only tried again after the card is
+placed again or the key is switched on again; otherwise `ksshaskpass` would
+ask every 2 s. While keys are loaded and the card is present, the
+inactivity lock is suspended (in agent mode only); screen lock and a card
+change still lock.
 
-Crate `sshagent`: Hinzufügen mit `ssh-add -q -t 28800 -` (Key über stdin,
-`SSH_ASKPASS_REQUIRE=force`, `ksshaskpass` falls `SSH_ASKPASS` fehlt);
-auflisten und entfernen direkt über das Agent-Protokoll
-(`SSH_AGENTC_REQUEST_IDENTITIES`, `SSH_AGENTC_REMOVE_IDENTITY`) mit dem
-öffentlichen Schlüssel, den eine OpenSSH-Schlüsseldatei unverschlüsselt
-enthält (`entry::ssh_key_info().public`). Lebensdauer 8 h als Netz gegen
-hängengebliebene Keys; der Worker legt den Key 10 min vorher neu hinein.
-Merkliste `$XDG_STATE_HOME/desfirevault/agent-keys` („pid starttime
-öffentlicher-Schlüssel“, wie bei `netguard`): Eintrag vor dem Hinzufügen,
-`release()` beim Sperren/Beenden/Signal, `restore_stale()` beim Start von App
-und CLI für Keys toter Prozesse. gpg-agent (Socket unter `gnupg/`) wird
-abgelehnt, weil er hinzugefügte SSH-Keys dauerhaft speichert.
+Crate `sshagent`: adding with `ssh-add -q -t 28800 -` (key over stdin,
+`SSH_ASKPASS_REQUIRE=force`, `ksshaskpass` if `SSH_ASKPASS` is missing);
+listing and removing directly over the agent protocol
+(`SSH_AGENTC_REQUEST_IDENTITIES`, `SSH_AGENTC_REMOVE_IDENTITY`) with the
+public key that an OpenSSH key file contains unencrypted
+(`entry::ssh_key_info().public`). Lifetime 8 h as a safety net against
+stuck keys; the worker puts the key back in 10 min before. List
+`$XDG_STATE_HOME/desfirevault/agent-keys` ("pid starttime public-key", as
+with `netguard`): entry before adding, `release()` on lock/quit/signal,
+`restore_stale()` at the start of app and CLI for keys of dead processes.
+gpg-agent (socket under `gnupg/`) is refused because it stores added SSH
+keys permanently.
 
-Getestet: Speichern der Auswahl gegen die Software-Karte, öffentlicher
-Schlüssel gegen `ssh-keygen -y`, Hinzufügen/Auflisten/Entfernen gegen einen
-eigenen `ssh-agent` je Test (nie den des Benutzers), Merkliste. Noch nicht:
-der ganze Ablauf mit echter Karte. Offen: Bestätigung pro Benutzung
-(`ssh-add -c` braucht Askpass im Agent selbst).
+Tested: public key against `ssh-keygen -y`, add/list/remove against a
+`ssh-agent` of its own per test (never the user's), the list. Not yet: the
+whole flow with a real card. Open: confirmation per use (`ssh-add -c` needs
+askpass in the agent itself).
 
-#### Start bei der Anmeldung, im Tray (Issue #10)
+#### Start at login, in the tray (issue #10)
 
-`gui/src/autostart.rs`: XDG-Autostart-Eintrag
-`$XDG_CONFIG_HOME/autostart/org.desfirevault.DESFireVault.desktop` mit
-`Exec=desfirevault-gui --tray` (installiert) bzw. dem zitierten vollen Pfad
-(Entwicklungsbuild). `Hidden=true` (vom Desktop gesetzt) zählt als aus. Mit
-`--tray` bleibt das Fenster beim Start verborgen (`visible: false`, gezeigt
-nur ohne `--tray` in `Component.onCompleted`). Ist die Option an, wird
-`onClosing` abgefangen und das Fenster nur versteckt; beendet wird über das
-Tray-Menü. Die App liest ihre Argumente (Port, `--tray`) selbst aus
-`std::env::args` – Qt bekommt nur den Programmnamen, `Qt.application.arguments`
-war deshalb immer leer (der Port-Parameter wirkte vor 1.1 nicht).
+`gui/src/autostart.rs`: XDG autostart entry
+`$XDG_CONFIG_HOME/autostart/org.desfirevault.DESFireVault.desktop` with
+`Exec=desfirevault-gui --tray` (installed) or the quoted full path
+(development build). `Hidden=true` (set by the desktop) counts as off. With
+`--tray` the window stays hidden at start (`visible: false`, shown only
+without `--tray` in `Component.onCompleted`). While the option is on,
+`onClosing` is intercepted and the window only hidden; quitting is in the
+tray menu. The app reads its arguments (port, `--tray`) itself from
+`std::env::args` – Qt only gets the program name, so
+`Qt.application.arguments` was always empty (the port parameter had no
+effect before 1.1).
 
-## Kryptographie
+## Cryptography
 
-### Schlüsselplätze
+### Key slots
 
-Wie bei plasma-vault und LUKS: Ein zufälliger **Tresor-Schlüssel (DEK, 32 Byte)**
-wird beim Einrichten erzeugt und pro Schlüsselplatz verpackt im Kopf der Karte
-abgelegt. Ohne 2FA entsperrt jeder Platz allein den Tresor; Plätze lassen sich
-später hinzufügen und entfernen, ohne den Inhalt neu zu verschlüsseln.
+As with plasma-vault and LUKS: a random **vault key (DEK, 32 bytes)** is
+created at setup and stored wrapped per key slot in the card's header.
+Without 2FA each slot alone unlocks the vault; slots can be added and
+removed later without re-encrypting the content.
 
-| Platz | KEK (Schlüssel zum Verpacken) | Hinweis |
+| Slot | KEK (wrapping key) | Note |
 |---|---|---|
-| Passwort | Argon2id(Passwort, Salt) | Angreifer mit der Karte kann offline raten → Argon2id ist die Bremse |
-| FIDO2 | hmac-secret(Credential, Salt) vom Security-Key | kein Offline-Angriff möglich; NFC-Antippen = Anwesenheit; optional PIN (Fehlversuchszähler im Key) |
-| FIDO2 + Passwort (alt) | HKDF(hmac-secret ‖ Argon2id(Passwort)) | wird noch gelesen, aber nicht mehr angelegt – ersetzt durch 2FA |
-| Recovery-Key (Opt-in) | HKDF(Recovery-Key) | 160 Bit zufällig, einmal angezeigt (`XXXX-XXXX-…`), Kontrollfrage beim Einrichten |
+| password | Argon2id(password, salt) | an attacker with the card can guess offline → Argon2id is the brake |
+| FIDO2 | hmac-secret(credential, salt) from the security key | no offline attack possible; NFC tap = presence; optional PIN (retry counter in the key) |
+| FIDO2 + password (old) | HKDF(hmac-secret ‖ Argon2id(password)) | still read, but no longer created – replaced by 2FA |
+| recovery key (opt-in) | HKDF(recovery key) | 160 random bits, shown once (`XXXX-XXXX-…`), verification question at setup |
 
-- Mehrere FIDO2-Keys (z. B. ein Ersatz-Key) bekommen je einen eigenen Platz.
-- **Namen** („YubiKey blau“, „Papier im Safe“) liegen verschlüsselt im
-  Tresor-Inhalt (Platz-Fingerabdruck → Name), nicht im lesbaren Kopf.
-  „Welcher Key ist das?“ fragt den eingesteckten Key nach seinem Platz
-  (`fido::find_key`) und hebt ihn hervor.
-- **Passwort:** mindestens 8 Zeichen; unter 12 Zeichen warnen App und CLI
-  deutlich (offline ratbar für jemanden mit der Karte) und empfehlen 2FA.
+- Several FIDO2 keys (e.g. a spare key) each get a slot of their own.
+- **Names** ("YubiKey blue", "paper in the safe") are stored encrypted in
+  the vault content (slot fingerprint → name), not in the readable header.
+  "Which key is this?" asks the plugged-in key for its slot
+  (`fido::find_key`) and highlights it.
+- **Password:** at least 8 characters; below 12 characters app and CLI warn
+  clearly (guessable offline for someone with the card) and recommend 2FA.
 
-### Zwei-Faktor (2 von n)
+### Two-factor (2 of n)
 
-Opt-in beim Einrichten oder später in den Tresor-Einstellungen
-(`desfirevault two-factor on|off`). Dann öffnen **zwei beliebige** der
-eingerichteten Methoden den Tresor (Passwort + Key, Recovery + Passwort,
-Recovery + Key, Key 1 + Key 2), eine allein – auch der Recovery-Key – nicht.
+Opt-in at setup or later in the vault settings
+(`desfirevault two-factor on|off`). Then **any two** of the configured
+methods open the vault (password + key, recovery + password, recovery +
+key, key 1 + key 2), one alone – the recovery key included – does not.
 
-- **Shamir 2-aus-n über GF(2⁸)**, byteweise: `f(x) = DEK ⊕ a·x`. Platz *i*
-  verpackt (mit seinem KEK wie oben) nur den Anteil `f(xᵢ)` mit öffentlichem
-  `xᵢ ≠ 0`. Ein Anteil verrät nichts über den DEK, zwei ergeben DEK und `a`.
-  Multiplikation ohne Verzweigungen (`vault/src/share.rs`).
-- **Kopfformat:** Tresore ohne 2FA bleiben byte-genau Version 1. Mit 2FA
-  Version 2: nach der Tresor-ID ein Byte `threshold` (= 2), pro Platz ein
-  Byte `x` vor den öffentlichen Parametern. Die AAD bindet Version,
-  Tresor-ID, `threshold`, `x` und die Parameter – ein umgeschriebener Kopf
-  (z. B. `threshold` 1) entpackt nichts.
-- **Weitere Methode hinzufügen** braucht im 2FA-Modus nur die neue Methode:
-  der entsperrte Tresor hält `a` (gesperrter Speicher) und erzeugt den
-  nächsten Anteil.
-- **Ein-/Ausschalten** wird mit **zwei Methoden bestätigt** und behält
-  **alle** Methoden (`Vault::set_threshold`): Jeder Platz wird mit seinem
-  KEK neu verpackt, mit neuem `a`. Dafür speichert der Tresor-Inhalt
-  (verschlüsselt mit dem Body-Schlüssel) eine Tabelle Platz-Fingerabdruck
-  (SHA-256 der öffentlichen Parameter) → KEK. Wer den Body lesen kann, hat
-  ohnehin den DEK; ein KEK verrät weder Passwort noch Recovery-Key, und
-  Raten bleibt so teuer wie am Platz selbst (Argon2id). Plätze einer älteren
-  Version, deren KEK noch fehlt (seitdem nicht benutzt), nennt die App; sie
-  werden einmal mit eingegeben – gelöscht wird nichts. Passt die Tabelle
-  nicht mehr in den Body, entfällt sie (dann wird nachgefragt).
-  Der DEK bleibt, der Inhalt wird nicht neu verschlüsselt.
-- **Entfernen** lässt im 2FA-Modus immer mindestens zwei Plätze übrig.
-- Ein entfernter Anteil bleibt mit alten Kopien des Kopfs kombinierbar (wie
-  bei jedem Schlüsselplatz). Wer das ausschließen will, schaltet 2FA aus und
-  wieder ein: dann gibt es ein neues `a`.
-- **Gehen alle Schlüsselplätze verloren** (Passwort vergessen, alle Keys weg,
-  kein Recovery-Key), ist der Tresor verloren. Das Einrichten weist darauf hin
-  und empfiehlt einen zweiten FIDO2-Key oder den Recovery-Key.
-- **FIDO2 per USB** (CTAPHID über `/dev/hidraw`, ohne root): Karte auf dem
-  Proxmark, Security-Key im USB-Port, beide gleichzeitig. Das ist der
-  Standardweg.
-- **FIDO2 per NFC** (CTAP2 über ISO 7816-4) läuft mit demselben Transport wie
-  die Karte. Mit Proxmark3 Easy + YubiKey ist die Kopplung aber sehr schwach
-  (gemessen: Antennenspannung 13,5 V → 7,7 V, gestörte Antworten, ~2 %
-  Kontakt), daher vorerst nur für Leser, die den Key stabil erkennen. Ein Leser
-  kann nur mit einem Chip gleichzeitig sprechen: Karte → Key → Karte.
-- **PIN:** Beim Entsperren Opt-in (`--fido2-pin`), Standard ist nur Antippen.
-  Nachträglich umschaltbar (Tresor-Einstellungen, Issue #14): hmac-secret
-  liefert mit PIN ein anderes Geheimnis („CredRandomWithUV“) als ohne, also
-  schreibt `fido::set_pin_required` den Eintrag mit neuem Salz und neuem
-  Geheimnis neu (Einschalten braucht die PIN, Ausschalten eine Berührung;
-  ein fremder Key scheitert mit `NoCredential`). `Vault::replace_slot`
-  behält dabei Position und Namen – auch beim Passwortwechsel. Einträge
-  „Key und Passwort“ (alt) werden nicht umgestellt.
-  Beim *Einrichten* verlangen CTAP-2.0-Keys mit gesetzter PIN sie einmal
-  (Option `makeCredUvNotRqd` fehlt, z. B. YubiKey 5 mit FW 5.2–5.4).
-  Vor jeder PIN-Verwendung wird der Fehlversuchszähler gelesen (unter 5 →
-  Abbruch), pro Vorgang gibt es genau einen Versuch.
-- Credentials sind **nicht-resident**: auf dem Key wird nichts gespeichert.
+- **Shamir 2-of-n over GF(2⁸)**, byte by byte: `f(x) = DEK ⊕ a·x`. Slot *i*
+  wraps (with its KEK as above) only the share `f(xᵢ)` with a public
+  `xᵢ ≠ 0`. One share reveals nothing about the DEK, two yield DEK and `a`.
+  Branch-free multiplication (`vault/src/share.rs`).
+- **Header format:** vaults without 2FA stay byte-identical version 1. With
+  2FA version 2: a byte `threshold` (= 2) after the vault ID, a byte `x` per
+  slot before the public parameters. The AAD binds version, vault ID,
+  `threshold`, `x` and the parameters – a rewritten header (e.g.
+  `threshold` 1) unwraps nothing.
+- **Adding another method** in 2FA mode needs only the new method: the
+  unlocked vault holds `a` (locked memory) and creates the next share.
+- **Switching on/off** is **confirmed with two methods** and keeps **all**
+  methods (`Vault::set_threshold`): each slot is rewrapped with its KEK, with
+  a new `a`. For this the vault content (encrypted with the body key) stores
+  a table slot fingerprint (SHA-256 of the public parameters) → KEK. Whoever
+  can read the body has the DEK anyway; a KEK reveals neither password nor
+  recovery key, and guessing stays as expensive as at the slot itself
+  (Argon2id). Slots of an older version whose KEK is still missing (not used
+  since) are named by the app; they are entered once as well – nothing is
+  deleted. If the table no longer fits into the body, it is dropped (then
+  the app asks). The DEK stays, the content is not re-encrypted.
+- **Removing** always leaves at least two slots in 2FA mode.
+- A removed share can still be combined with old copies of the header (as
+  with any key slot). To rule that out, switch 2FA off and on again: then
+  there is a new `a`.
+- **If all key slots are lost** (password forgotten, all keys gone, no
+  recovery key), the vault is lost. Setup points this out and recommends a
+  second FIDO2 key or the recovery key.
+- **FIDO2 over USB** (CTAPHID over `/dev/hidraw`, without root): card on the
+  Proxmark, security key in the USB port, both at the same time. This is the
+  standard way.
+- **FIDO2 over NFC** (CTAP2 over ISO 7816-4) runs over the same transport as
+  the card. With a Proxmark3 Easy + YubiKey the coupling is very weak,
+  though (measured: antenna voltage 13.5 V → 7.7 V, garbled answers, ~2 %
+  contact), so for now only for readers that detect the key reliably. A
+  reader can talk to only one chip at a time: card → key → card.
+- **PIN:** opt-in when unlocking (`--fido2-pin`); the default is just a
+  touch. Can be switched later (vault settings, issue #14): hmac-secret
+  returns a different secret with PIN ("CredRandomWithUV") than without, so
+  `fido::set_pin_required` rewrites the slot with a new salt and the new
+  secret (switching on needs the PIN, switching off a touch; a foreign key
+  fails with `NoCredential`). `Vault::replace_slot` keeps position and name
+  – also when changing the password. Old "key and password" slots are not
+  converted. At *setup*, CTAP 2.0 keys with a PIN set ask for it once (option
+  `makeCredUvNotRqd` missing, e.g. YubiKey 5 with FW 5.2–5.4). Before every
+  PIN use the retry counter is read (below 5 → abort); each operation gets
+  exactly one attempt.
+- Credentials are **non-resident**: nothing is stored on the key.
 
-### Kartengenerationen
+### Card generations
 
-| Karte | Anmeldung / Kanal | Hinweis |
+| Card | Authentication / channel | Note |
 |---|---|---|
-| DESFire EV2, EV3 | `AuthenticateEV2First` + EV2 Secure Messaging | Standard |
-| DESFire EV1 | `AuthenticateAES` + EV1 Secure Messaging | automatischer Fallback; Risiken werden **immer** angezeigt, `init` verlangt Bestätigung |
-| DESFire EV0 (MF3ICD40) | – | abgelehnt (Schutz gebrochen) |
+| DESFire EV2, EV3 | `AuthenticateEV2First` + EV2 secure messaging | default |
+| DESFire EV1 | `AuthenticateAES` + EV1 secure messaging | automatic fallback; risks are **always** shown, `init` asks for confirmation |
+| DESFire EV0 (MF3ICD40) | – | refused (protection broken) |
 
-Risiken von EV1 gegenüber EV2/EV3 (Text zentral in `CardVersion::security_notes`):
-kein Befehlszähler/Transaktions-ID (schwächerer Schutz gegen wiederholte,
-umsortierte oder verworfene Befehle), schwächere Session-Key-Ableitung (8
-Zufallsbytes je Seite statt CMAC über 32), ältere Zertifizierung (EAL4+ statt
-EAL5+). Die Geheimnisse selbst bleiben durch DESFireVault verschlüsselt.
+Risks of EV1 compared with EV2/EV3 (text kept centrally in
+`CardVersion::security_notes`): no command counter/transaction ID (weaker
+protection against replayed, reordered or dropped commands), weaker session
+key derivation (8 random bytes per side instead of CMAC over 32), older
+certification (EAL4+ instead of EAL5+). The secrets themselves stay
+encrypted by DESFireVault. The app shows the first sentence as a short
+orange banner and links to the card information, which explains every
+feature. Overview of all card types: [docs/SECURITY-FEATURES.md](docs/SECURITY-FEATURES.md).
 
-Stand: EV1 ist gegen die Software-Karte getestet, auf echter Hardware noch
-nicht (das EV1-Implantat bekam zu wenig Feldenergie für AES).
+State: EV1 tested against the software card and on real hardware (EV1 key
+fob #dev4, see open points).
 
-### Ableitung
+### Derivation
 
 ```
-DEK (32 B, zufällig)
-   │  HKDF-SHA256, getrennte Kontexte
-   ├─ K_enc    32 B   XChaCha20-Poly1305 über den Tresor-Inhalt
-   ├─ K_app    16 B   AES-128, Anwendungs-Masterkey (Key 0)
-   ├─ K_read   16 B   AES-128, Lesen (Key 1)
-   └─ K_write  16 B   AES-128, Schreiben (Key 2)
+DEK (32 B, random)
+   │  HKDF-SHA256, separate contexts
+   ├─ K_enc    32 B   XChaCha20-Poly1305 over the vault content
+   ├─ K_app    16 B   AES-128, application master key (key 0)
+   ├─ K_read   16 B   AES-128, read (key 1)
+   └─ K_write  16 B   AES-128, write (key 2)
 ```
 
-- Kommunikation mit der Karte: AuthenticateEV2First + EV2 Secure Messaging,
-  CommMode Full (verschlüsselt + MAC, Befehlszähler gegen Replay).
-- Verpacken des DEK: XChaCha20-Poly1305; der unveränderliche Teil des Kopfes
-  (Magic, Version, Tresor-ID) ist AAD. KDF-Parameter sind Teil des Platzes und
-  werden mitauthentifiziert; der Client erzwingt Mindestwerte.
-- Passwortwechsel / neuer FIDO2-Key: nur der betroffene Platz wird neu
-  verpackt. Kartenschlüssel und Inhalt bleiben.
+- Communication with the card: AuthenticateEV2First + EV2 secure messaging,
+  CommMode Full (encrypted + MAC, command counter against replay).
+- Wrapping the DEK: XChaCha20-Poly1305; the immutable part of the header
+  (magic, version, vault ID) is AAD. KDF parameters are part of the slot and
+  authenticated with it; the client enforces minimum values.
+- Password change / new FIDO2 key: only the affected slot is rewrapped. Card
+  keys and content stay.
 
-### Schutz im Arbeitsspeicher
+### Protection in memory
 
-Gegen root oder den Kernel hilft keine Maßnahme vollständig. Die häufigen
-Nebenwege werden geschlossen:
+No measure fully helps against root or the kernel. The common side channels
+are closed:
 
-- `PR_SET_DUMPABLE = 0`: kein ptrace durch andere Prozesse desselben Benutzers,
-  keine Core-Dumps.
-- Geheimnisse in gesperrten Speicherseiten (`mlock`, `MADV_DONTDUMP`), nach
-  Gebrauch genullt (`zeroize`).
-- Entsperrte Einträge bleiben im RAM verschlüsselt (Sitzungsschlüssel in
-  gesperrtem Speicher); entschlüsselt wird nur der gerade angezeigte Eintrag.
-- Auto-Sperre beim Entfernen der Karte und nach Zeitablauf.
-- Grenze: Qt legt Text aus Eingabefeldern intern als Kopien ab, die sich nicht
-  nullen lassen. Deshalb möglichst Auswahl statt Freitext, keine
-  Zwischenablage, eigener gehärteter Prozess.
+- `PR_SET_DUMPABLE = 0`: no ptrace by other processes of the same user, no
+  core dumps.
+- Secrets in locked memory pages (`mlock`, `MADV_DONTDUMP`), zeroed after
+  use (`zeroize`).
+- Unlocked entries stay encrypted in RAM (session key in locked memory);
+  only the entry being shown is decrypted.
+- Automatic lock after a timeout, on screen lock and with another card.
+- Limit: Qt keeps text from input fields internally as copies that cannot be
+  zeroed. Hence choices instead of free text where possible, no clipboard,
+  an own hardened process.
 
-## Klonen auf eine zweite Karte (Issue #15)
+## Cloning to a second card (issue #15)
 
-`Vault::clone_to` legt auf einer leeren Karte dieselbe Anwendung an wie
-`create` – aber mit den Schlüsseln des offenen Tresors – und schreibt
-denselben Header und Body: gleiche Tresor-ID, gleiche Entsperrmethoden
-(auch Zwei-Faktor), Einträge, Namen, Optionen, KEK-Tabelle. Jede
-Entsperrmethode öffnet beide Karten; spätere Änderungen auf einer Karte
-erreichen die andere nicht (neu kopieren: Kopie erst löschen).
+`Vault::clone_to` creates on an empty card the same application as `create`
+– but with the keys of the open vault – and writes the same header and
+body: same vault ID, same unlock methods (two-factor included), entries,
+names, options, KEK table. Every unlock method opens both cards; later
+changes on one card do not reach the other (to copy again: delete the copy
+first).
 
-Ziel nur, wenn `check_clone_target` `Ready` sagt: **keine einzige Anwendung**
-(fabrikneu oder mit DESFireVault formatiert/gelöscht), lesbares
-Anwendungsverzeichnis, genug Speicher. Eine Karte mit Anwendungen
-(`NotEmpty`), verborgenem Verzeichnis (`Hidden`) oder zu wenig Platz wird
-abgelehnt, ohne dass etwas geschrieben wird. Scheitert das Speichern, wird
-die neue Anwendung wieder gelöscht (wie bei `create`).
+Target only if `check_clone_target` says `Ready`: **not a single
+application** (factory-new or formatted/erased with DESFireVault), readable
+application directory, enough memory. A card with applications
+(`NotEmpty`), a hidden directory (`Hidden`) or too little room is refused
+without anything being written. If saving fails, the new application is
+deleted again (as with `create`).
 
-App (Worker-Modus „clone“): Schritt 1 merkt sich PICC-Key-Typ,
--Einstellungen und zufällige UID (4 Byte, beginnt mit 0x08) des Originals;
-soll der Kartenschutz mit, wird der eingegebene Original-PICC-Key sofort am
-Original geprüft. Schritt 2: Solange der Modus läuft, sperrt eine andere
-Karte den Tresor nicht, sondern wird als Ziel geprüft und angezeigt.
-Schritt 3: Tresor kopieren; danach optional mit dem aktuellen Key der neuen
-Karte (bei Werkskarten vom Nutzer eingetippt, nie automatisch probiert)
-PICC-Masterkey setzen und prüfen, Einstellungen übernehmen, zufällige UID
-nur nach Bestätigung. „Fertig“ beendet den Modus; liegt dann eine andere
-Karte auf, sperrt der Tresor wie immer. Die Aktualisierung nach jedem
-Befehl liest nur noch die Karte, deren UID die Ansicht zeigt.
+App (worker mode "clone"): step 1 remembers PICC key type, settings and
+random UID (4 bytes, starting with 0x08) of the original; if the card
+protection is to be copied, the entered original PICC key is checked against
+the original at once. Step 2: while the mode runs, another card does not
+lock the vault but is checked and shown as the target. Step 3: copy the
+vault; then optionally, with the current key of the new card (on factory
+cards preselected as the factory key and only used after confirmation,
+never tried automatically), set and verify the PICC master key, copy the
+settings, random UID only after confirmation. "Done" ends the mode; if
+another card is on the reader then, the vault locks as always. The refresh
+after each command reads only the card whose UID the view shows.
 
-Getestet: Software-Karten (Zwilling öffnet mit denselben Methoden, Name,
-Option, Zwei-Faktor; volle Karte, fremde Anwendung und zu kleine Karte
-abgelehnt, nichts geschrieben). Auf echter Hardware: `dev-clone-selftest`
-(zwei Karten aus `dev-cards.local`, mit Kartentausch) am 2026-11-29 von
-einem EV1-Keyfob auf eine EV3 bestanden (Klon in 0,5 s, Kopie mit demselben
-Passwort geöffnet); eine nicht leere Karte wurde dabei zu Recht abgelehnt.
+Tested: software cards (the twin opens with the same methods, name, option,
+two-factor; full card, foreign application and too small a card refused,
+nothing written). On real hardware: `dev-clone-selftest` (two cards from
+`dev-cards.local`, with a card swap) passed on 2026-11-29 from an EV1 key
+fob to an EV3 (clone in 0.5 s, copy opened with the same password); a
+non-empty card was rightly refused.
 
-## Backup-Datei (Issue #18)
+## Backup file (issue #18)
 
-`Vault::backup` schreibt, was die Karte hält: `DFVBAK01`, Header- und
-Body-Größe der Anwendung, Header (Entsperrmethoden, öffentlich wie auf der
-Karte) und Body – frisch versiegelt mit dem Body-Schlüssel des Tresors, wie
-`save` es auf die Karte schreibt – plus SHA-256 über alles (nur gegen
-beschädigte oder abgeschnittene Dateien; Header und Body sind selbst
-authentisiert). Die Datei ist damit so viel wert wie die Karte ohne ihre
-Entsperrmethoden: Wer sie hat, kann wie beim Header auf der Karte offline
-Passwörter raten (Argon2id bremst); die Karten-Schlüssel der Anwendung
-fehlen ihr dagegen ganz, sie werden aus dem DEK abgeleitet. App und CLI
-schreiben sie mit Rechten 600; die CLI überschreibt nie eine vorhandene
-Datei.
+`Vault::backup` writes what the card holds: `DFVBAK01`, header and body size
+of the application, header (unlock methods, public as on the card) and body
+– freshly sealed with the vault's body key, as `save` writes it to the card
+– plus SHA-256 over everything (only against damaged or truncated files;
+header and body are authenticated themselves). The file is thus worth as
+much as the card without its unlock methods: whoever has it can guess
+passwords offline, as with the header on the card (Argon2id slows this
+down); the card keys of the application are missing from it entirely, they
+are derived from the DEK. App and CLI write it with mode 600; the CLI never
+overwrites an existing file.
 
-Wiederherstellen: `Backup::parse` → Entsperrmethoden gegen den Header aus der
-Datei (wie beim Entsperren einer Karte, auch Zwei-Faktor und FIDO2) →
-`Backup::open` (gemeinsamer Weg mit dem Entsperren: `vault_from_sealed`) →
-`Vault::clone_to` auf eine **leere** Karte (dieselbe Prüfung wie beim
-Klonen). Danach ist der Tresor offen. Getestet gegen Software-Karten
-(beschädigte, abgeschnittene, fremde Dateien abgelehnt; nicht leere Karte
-abgelehnt); das Schreiben auf echte Karten ist derselbe Weg wie beim Klonen.
+Restoring: `Backup::parse` → unlock methods against the header from the
+file (as when unlocking a card, including two-factor and FIDO2) →
+`Backup::open` (shared path with unlocking: `vault_from_sealed`) →
+`Vault::clone_to` onto an **empty** card (the same check as when cloning).
+Afterwards the vault is open. Tested against software cards (damaged,
+truncated, foreign files refused; non-empty card refused); writing to real
+cards is the same path as cloning.
 
-## Kartenlayout
+## Card layout
 
-Anwendung `DESFireVault` (AID wird festgelegt), 3 AES-Keys:
+Application `F0DF56` (tests: `F0DF57`–`F0DF5F`), 3 AES keys:
 
-| Datei | Typ | Zugriff | Inhalt |
+| File | Type | Access | Content |
 |---|---|---|---|
-| `00` | **Backup Data File**, plain | lesen: frei, schreiben: `K_write` | Kopf: Magic, Version, Tresor-ID, Schlüsselplätze (verpackte DEKs) |
-| `01` | **Backup Data File**, CommMode Full | lesen: `K_read`, schreiben: `K_write` | AEAD-Chiffrat der Einträge |
+| `00` | **backup data file**, MAC | read: free, write: `K_write` | header: magic, version, vault ID, key slots (wrapped DEKs) |
+| `01` | **backup data file**, CommMode Full | read: `K_read`, write: `K_write` | AEAD ciphertext of the entries |
 
-Beide Dateien sind Backup Data Files: `CommitTransaction` übernimmt alle
-Änderungen einer Anwendung **gemeinsam und atomar**. Wird die Karte während
-des Schreibens entfernt, bleibt der alte Stand von Kopf *und* Inhalt erhalten.
-Das ist besonders beim Ändern von Schlüsselplätzen wichtig.
+Both files are backup data files: `CommitTransaction` applies all changes of
+an application **together and atomically**. If the card is removed during a
+write, the old state of header *and* content is kept. This matters
+especially when changing key slots.
 
-### Sicheres Löschen
+### Secure deletion
 
-„Tresor löschen“:
-1. Inhalt (Datei `01`) zweimal mit Nullen überschreiben und committen. Eine
-   Backup-Datei hat intern zwei Speicherbereiche; zweimal deckt beide ab.
-2. Kopf (Datei `00`) genauso überschreiben, damit keine verpackten DEKs bleiben.
-3. Anwendung löschen. Den Speicher gibt nur `FormatPICC` frei (Entscheidung
-   des Nutzers, mit seinem PICC-Masterkey).
+"Delete vault":
+1. Overwrite the content (file `01`) twice with zeros and commit. A backup
+   file has two storage areas internally; twice covers both.
+2. Overwrite the header (file `00`) the same way, so that no wrapped DEKs
+   remain.
+3. Delete the application. Only `FormatPICC` frees the memory (the user's
+   decision, with their PICC master key).
 
-Die Schlüssel werden vor dem Löschen nicht mehr ersetzt: Nach dem Löschen der
-Anwendung bringt das keinen Schutz, es erzeugte aber einen Zwischenzustand, aus
-dem man bei einem Abbruch nicht mehr herauskommt.
+The keys are no longer replaced before deleting: after the application is
+deleted this protects nothing, but it created an intermediate state from
+which an interrupted run could not recover.
 
-### Robustheit bei Funkabbrüchen
+### Robustness against radio dropouts
 
-Eine Karte in der Hand oder ein Implantat verliert immer wieder kurz den
-Kontakt. Die Karte vergisst dann ihre Sitzung und antwortet auf gesicherte
-Befehle mit `AE` (Authentifizierung verloren).
+A card held in the hand or an implant keeps losing contact briefly. The
+card then forgets its session and answers secured commands with `AE`
+(authentication lost).
 
-- Jeder Kartenablauf wird nach einem Abbruch automatisch neu verbunden und
-  wiederholt (bis zu 4 Versuche). Ist die Karte ganz weg, meldet das Tool
-  „Karte wieder auflegen“ und der Ablauf kann fortgesetzt werden.
-- **Speichern** ist atomar (Backup-Dateien + `CommitTransaction`).
-- **Einrichten** ist wiederholbar: jeder Schritt erkennt, was schon erledigt
-  ist (vorhandene Dateien, Schlüsselversion 1 = schon gesetzt, Key 0 wird
-  zuletzt geändert). Bricht es vor dem ersten Speichern endgültig ab, meldet
-  `probe` „unfertiger Tresor“; solange Key 0 noch der Null-Key ist, kann das
-  Tool die Reste entfernen.
-- **Löschen** ist wiederholbar (Nullen schreiben und Löschen sind idempotent).
-- Getestet mit der Software-Karte: Für Einrichten, Speichern und Löschen wird
-  ein Funkabbruch an **jeder** einzelnen Befehlsposition simuliert.
+- Every card flow reconnects automatically after a dropout and retries (up
+  to 4 attempts). If the card is gone entirely, the tool says "place the
+  card again" and the flow can continue.
+- **Saving** is atomic (backup files + `CommitTransaction`).
+- **Setup** can be repeated: each step recognises what is already done
+  (existing files, key version 1 = already set, key 0 is changed last). If
+  it is aborted for good before the first save, `probe` reports "unfinished
+  vault"; as long as key 0 is still the zero key, the tool can remove the
+  leftovers.
+- **Deleting** can be repeated (writing zeros and deleting are idempotent).
+- Tested with the software card: for setup, saving and deleting a radio
+  dropout is simulated at **every** single command position.
 
-### Erkenntnisse von der echten Karte (EV3 8K)
+### Findings from the real card (EV3 8K)
 
-- **Neue Anwendungen haben Null-Schlüssel.** Laut NXP-Spezifikation sind alle
-  Schlüssel einer frisch angelegten Anwendung 16 × `00`. Das ist kein Default
-  des Tools, sondern der Ausgangszustand der Karte. `init` meldet sich genau
-  einmal damit an und ersetzt alle Schlüssel im selben Ablauf, Key 0 zuletzt.
-- **Speicherbedarf (gemessen):** Anwendung mit 3 AES-Keys 96–128 Byte,
-  Backup-Datei 2 × Größe + 32 Byte, Standard-Datei = Größe. Schreiben, Commit
-  und Schlüsselwechsel belegen keinen zusätzlichen Speicher.
-- **Gelöschter Speicher wird nicht frei.** `DeleteApplication` und `DeleteFile`
-  geben Speicher erst mit `FormatPICC` wieder frei (gemessen: ca. 290 Byte pro
-  Test-Anwendung). Der Tresor wird deshalb an Ort und Stelle überschrieben und
-  nie für eine Änderung gelöscht und neu angelegt.
-- **Zugriff verweigert = `AE` oder `9D`.** Reicht die aktuelle
-  Authentifizierung nicht, antwortet die Karte `AUTHENTICATION_ERROR` (`AE`),
-  nicht `PERMISSION_DENIED` (`9D`).
-- **Rahmengröße:** Die EV3 meldet FSC = 64 Byte, lehnt native Befehle aber
-  schon ein Byte früher ab (61-Byte-APDU → `LENGTH_ERROR`, 60 Byte gehen).
-  Das Tool rechnet daher mit FSC − 4. Ein `WriteData` trägt höchstens 39
-  Nutzbytes (MAC-Modus), 31 (EV2 Full) bzw. 28 (EV1 Full); längere Daten
-  werden aufgeteilt (bei Backup-Dateien trotzdem atomar per Commit).
-- **Native Befehle:** Lesen/Schreiben nutzt `BD`/`3D`, die EV1, EV2 und EV3
-  verstehen. Die ISO-Chaining-Varianten `AD`/`8D` kennt erst EV2.
-- **Rollback beim Einrichten:** Scheitert das erste Speichern endgültig, löscht
-  `create` die Anwendung mit den noch im Speicher liegenden Schlüsseln. Sonst
-  bliebe eine Anwendung zurück, die niemand mehr öffnen oder löschen kann.
+- **New applications have zero keys.** According to the NXP specification
+  all keys of a freshly created application are 16 × `00`. That is not a
+  default of the tool but the card's initial state. `init` authenticates
+  with it exactly once and replaces all keys in the same flow, key 0 last.
+- **Memory use (measured):** application with 3 AES keys 96–128 bytes,
+  backup file 2 × size + 32 bytes, standard file = size. Writing, commit and
+  key changes take no extra memory.
+- **Deleted memory is not freed.** `DeleteApplication` and `DeleteFile` free
+  memory only with `FormatPICC` (measured: about 290 bytes per test
+  application). The vault is therefore overwritten in place and never
+  deleted and recreated for a change.
+- **Access denied = `AE` or `9D`.** If the current authentication is not
+  sufficient, the card answers `AUTHENTICATION_ERROR` (`AE`), not
+  `PERMISSION_DENIED` (`9D`).
+- **Frame size:** the EV3 reports FSC = 64 bytes, but refuses native
+  commands one byte earlier (61-byte APDU → `LENGTH_ERROR`, 60 bytes work).
+  The tool therefore uses FSC − 4. A `WriteData` carries at most 39 payload
+  bytes (MAC mode), 31 (EV2 Full) or 28 (EV1 Full); longer data is split
+  (still atomic for backup files thanks to the commit).
+- **Native commands:** reading/writing uses `BD`/`3D`, which EV1, EV2 and
+  EV3 understand. The ISO chaining variants `AD`/`8D` exist only from EV2.
+- **Rollback at setup:** if the first save fails for good, `create` deletes
+  the application with the keys still in memory. Otherwise an application
+  would be left behind that nobody can open or delete any more.
 
-## PICC-Masterkey (Kartenebene)
+## PICC master key (card level)
 
-Standardverhalten: DESFireVault **legt nur seine eigene Anwendung an** und
-verändert die Kartenebene nicht. Das setzt voraus, dass die Karte das Anlegen von
-Anwendungen ohne PICC-Authentifizierung erlaubt (Auslieferungszustand). Ist das
-nicht der Fall, fragt das Tool den Nutzer nach dem aktuellen PICC-Masterkey – es
-probiert nie selbst einen Default-Key.
+Default behaviour: DESFireVault **only creates its own application** and
+does not change the card level. This requires that the card allows
+creating applications without PICC authentication (factory state). If it
+does not, the tool asks the user for the current PICC master key – it never
+tries a default key by itself. Since 1.2.1, on a card with the factory key
+type (DES) the factory key (16 zero bytes) is **preselected and visible** in
+the dialog; the card is only asked once the user confirms. Otherwise
+"password" is preselected (a hex key as the exception), and a new key is
+derived from a password by default.
 
-Das Ändern des PICC-Masterkeys ist ein **Opt-in** in den Einstellungen.
+Changing the PICC master key is an **opt-in** in the settings.
 
-### Settings-Text (Entwurf)
+### Settings text (draft)
 
-> **Einstellungen → Karte → Erweitert → PICC-Masterkey ändern** (standardmäßig aus)
+> **Settings → Card → Advanced → Change PICC master key** (off by default)
 >
-> **Was ist der PICC-Masterkey?**
-> Jede DESFire-Karte hat einen Hauptschlüssel für die gesamte Karte. Wer ihn
-> kennt, kann die Karte formatieren und dabei *alle* Anwendungen löschen –
-> auch deinen Tresor. Lesen kann er deinen Tresor damit **nicht**; dafür
-> braucht es weiterhin dein Passwort.
+> **What is the PICC master key?**
+> Every DESFire card has a master key for the whole card. Whoever knows it
+> can format the card and thereby delete *all* applications – your vault
+> included. It does **not** let them read your vault; that still needs your
+> password.
 >
-> **Ohne Änderung (Standard)**
-> - Die Karte bzw. das Implantat bleibt unverändert und für andere Anwendungen
->   nutzbar.
-> - Bei Karten im Auslieferungszustand ist der PICC-Masterkey öffentlich bekannt.
->   Jeder, der ein Lesegerät auf wenige Zentimeter an die Karte bringt, kann sie
->   formatieren und deinen Tresor **löschen**.
+> **Without a change (default)**
+> - The card or implant stays unchanged and usable for other applications.
+> - On cards in factory state the PICC master key is publicly known. Anyone
+>   who brings a reader within a few centimetres of the card can format it
+>   and **delete** your vault.
 >
-> **Mit Änderung**
-> - Vorteil: Niemand ohne deinen PICC-Masterkey kann die Karte formatieren oder
->   deinen Tresor über die Kartenebene löschen.
-> - Nachteil: Verlierst du diesen Schlüssel, kann die Karte **nie wieder
->   formatiert oder zurückgesetzt** werden. Bei einer Karte ist das ärgerlich,
->   bei einem **Implantat ist es dauerhaft**.
-> - Andere Programme können weiterhin eigene Anwendungen anlegen, solange
->   „Freies Anlegen von Anwendungen“ aktiviert bleibt (Standard: an).
+> **With a change**
+> - Advantage: nobody without your PICC master key can format the card or
+>   delete your vault through the card level.
+> - Disadvantage: if you lose this key, the card can **never be formatted or
+>   reset again**. With a card that is annoying, with an **implant it is
+>   permanent**.
+> - Other programs can still create their own applications as long as "free
+>   creation of applications" stays enabled (default: on).
 >
-> **Konsequenzen und Verantwortung**
-> - Du allein bist für diesen Schlüssel verantwortlich. DESFireVault speichert
->   ihn nicht und kann ihn nicht wiederherstellen.
-> - Er wird **nicht** aus deinem Tresor-Passwort abgeleitet, damit ein
->   vergessenes Passwort nicht zusätzlich die Karte unbrauchbar macht.
-> - Schreibe den Schlüssel auf und verwahre ihn getrennt von der Karte.
+> **Consequences and responsibility**
+> - You alone are responsible for this key. DESFireVault does not store it
+>   and cannot recover it.
+> - It is **not** derived from your vault password, so that a forgotten
+>   password does not make the card unusable as well.
+> - Write the key down (or remember its password) and keep it separate from
+>   the card.
 >
-> **Ablauf**
-> 1. Aktuellen PICC-Masterkey eingeben (beim Hersteller-Auslieferungszustand
->    steht er im Datenblatt der Karte bzw. in der Doku des Implantats).
-> 2. Neuen Schlüssel selbst eingeben **oder** zufällig erzeugen lassen
->    (wird genau einmal angezeigt).
-> 3. Neuen Schlüssel zur Bestätigung erneut eingeben.
-> 4. Optionen wählen: „Freies Anlegen von Anwendungen“ (an/aus),
->    „Anwendungsliste ohne Anmeldung sichtbar“ (an/aus).
-> 5. Ausdrückliche Bestätigung, danach Schreiben und Prüfen.
+> **Steps**
+> 1. Current PICC master key: on a factory card the factory key is
+>    preselected; otherwise enter its password (or, as the exception, the
+>    hex key).
+> 2. New key: derive it from a password (recommended), have it generated at
+>    random (shown exactly once) or enter your own hex key.
+> 3. Enter the new password or key again to confirm.
+> 4. Choose options: "free creation of applications" (on/off), "application
+>    list visible without authentication" (on/off).
+> 5. Explicit confirmation, then writing and verifying.
 
-### Umsetzung
+### Implementation
 
-- Der Hersteller-PICC-Key ist ein **DES-Key (16 Null-Bytes, 2TDEA mit gleichen
-  Hälften)**. Anmeldung mit `AuthenticateISO` (0x1A) und EV1-Secure-Messaging
-  mit Triple DES (8-Byte-CMAC, Konstante 0x1B).
-- **Gemessen an einer EV3:** Für einen Key mit gleichen Hälften bildet die Karte
-  einen *Single-DES*-Session-Key (RndA[0..4] ‖ RndB[0..4]); mit der
-  2-Key-Formel stimmt die erste Antwort-MAC nicht. (Der pm3-Client nutzt die
-  2-Key-Formel und meldet die falsche MAC nur als Warnung.)
-- Der neue PICC-Key ist immer **AES-128** (`ChangeKey` mit Key-Nr. `0x80`);
-  danach laufen alle PICC-Befehle über EV2 Secure Messaging.
+- The manufacturer PICC key is a **DES key (16 zero bytes, 2TDEA with equal
+  halves)**. Authentication with `AuthenticateISO` (0x1A) and EV1 secure
+  messaging with triple DES (8-byte CMAC, constant 0x1B).
+- **Measured on an EV3:** for a key with equal halves the card forms a
+  *single DES* session key (RndA[0..4] ‖ RndB[0..4]); with the 2-key formula
+  the first response MAC does not match. (The pm3 client uses the 2-key
+  formula and reports the wrong MAC only as a warning.)
+- The new PICC key is always **AES-128** (`ChangeKey` with key no. `0x80`);
+  afterwards all PICC commands run over EV2 secure messaging.
 - CLI: `desfirevault picc info | change-key | settings | random-uid | format`;
-  App: Menü → „Karteninformation“ / „Karteneinstellungen“. Jede Änderung
-  erklärt Vor-/Nachteile/Konsequenzen und verlangt den aktuellen Key plus ein
-  Bestätigungswort (`CHANGE`, `FORMAT`, `RANDOM-UID-FOREVER`).
+  app: menu → "Card information" / "Card settings". Every change explains
+  advantages/disadvantages/consequences and asks for the current key plus a
+  confirmation word (`CHANGE`, `FORMAT`, `RANDOM-UID-FOREVER`).
 
-### PICC-Key aus einem Passwort
+### PICC key from a password
 
-Statt 32 Hex-Ziffern kann der PICC-Masterkey aus einem Passwort abgeleitet
-werden (CLI: `picc change-key` → `p`; App: Karteneinstellungen →
-„Schlüssel aus einem Passwort ableiten“). Damit **andere Werkzeuge** auf
-denselben Schlüssel kommen, ist die Ableitung fest definiert:
+Instead of 32 hex digits, the PICC master key can be derived from a password
+– this is the default since 1.2.1 (CLI: `picc change-key`, Enter = password;
+app: card settings → "Derive from a password"). So that **other tools**
+arrive at the same key, the derivation is fixed:
 
 ```
-PICC-Key (AES-128) = Argon2id(
-    password    = das Passwort als UTF-8-Bytes, genau wie getippt
-                  (keine Unicode-Normalisierung, kein Abschneiden von Leerzeichen),
-    salt        = ASCII "DESFireVault PICC master key v1"  (31 Bytes),
+PICC key (AES-128) = Argon2id(
+    password    = the password as UTF-8 bytes, exactly as typed
+                  (no Unicode normalisation, no trimming of spaces),
+    salt        = ASCII "DESFireVault PICC master key v1"  (31 bytes),
     version     = 0x13,
     memory      = 262144 KiB (256 MiB),
     iterations  = 3,
     parallelism = 1,
-    tag length  = 16 Bytes)
+    tag length  = 16 bytes)
 ```
 
-Die 16 Bytes sind der AES-Schlüssel, für `hf mfdes` im pm3-Client als
-32 Hex-Ziffern. **Testvektor** (mit `argon2-cffi`, der C-Referenz, gegengeprüft):
+The 16 bytes are the AES key, for `hf mfdes` in the pm3 client as 32 hex
+digits. **Test vector** (cross-checked with `argon2-cffi`, the C reference):
 
 ```
-Passwort "correct horse battery staple"  →  C9BCED66A8F0561231A3238CE3827ABC
+password "correct horse battery staple"  →  C9BCED66A8F0561231A3238CE3827ABC
 ```
 
-Nachrechnen, z. B. in Python mit `argon2-cffi`:
+To recompute it, e.g. in Python with `argon2-cffi`:
 
 ```python
 from argon2.low_level import hash_secret_raw, Type
@@ -665,228 +680,235 @@ key = hash_secret_raw(b"correct horse battery staple",
 print(key.hex().upper())   # C9BCED66A8F0561231A3238CE3827ABC
 ```
 
-oder mit dem `argon2`-Kommandozeilenprogramm (Paket `argon2`; `-m 18` =
-2^18 KiB; Aufruf nach argon2(1), hier nicht gegengeprüft – der Python-Weg ist es):
+or with the `argon2` command-line program (package `argon2`; `-m 18` =
+2^18 KiB; invocation per argon2(1), not cross-checked here – the Python way
+is):
 
 ```sh
 echo -n 'correct horse battery staple' | \
   argon2 'DESFireVault PICC master key v1' -id -t 3 -m 18 -p 1 -l 16 -r
 ```
 
-**Abwägung:** Das Salz ist fest und nicht die UID, weil bei zufälliger UID die
-echte UID erst *nach* der Anmeldung lesbar ist. Folgen: Dasselbe Passwort
-ergibt auf jeder Karte denselben Schlüssel, und für häufige Passwörter ließen
-sich Tabellen vorab berechnen. Wer eine Anmeldung an der Karte mitschneidet,
-kann Passwörter offline durchprobieren. Dagegen helfen das teure Argon2id
-(≈ 1 s und 256 MiB pro Versuch) und die Mindestlänge von **12 Zeichen**;
-empfohlen sind 4 oder mehr zufällige Wörter. Ein zufälliger Hex-Schlüssel
-bleibt die stärkste Wahl. Das „v1“ im Salz erlaubt später eine andere
-Ableitung, ohne bestehende Karten zu verwirren.
+**Trade-off:** the salt is fixed and not the UID, because with a random UID
+the real UID can only be read *after* authentication. Consequences: the same
+password gives the same key on every card, and tables could be precomputed
+for common passwords. Whoever records an authentication with the card can
+try passwords offline. Against this help the expensive Argon2id (≈ 1 s and
+256 MiB per guess) and the minimum length of **12 characters**; 4 or more
+random words are recommended. A random hex key remains the strongest
+choice. The "v1" in the salt allows a different derivation later without
+confusing existing cards.
 
-### Karteninformation
+### Card information
 
-Liest ohne Schlüssel: Generation, HW/SW-Version, Speicher gesamt/frei,
-Produktion, Zertifizierung, UID (fest/zufällig), ATS/Rahmengröße, Typ und
-Einstellungen des PICC-Keys, Anwendungen (sofern nicht versteckt) und eine
-**Funktionstabelle** der Generation (was der Chip kann, was DESFireVault davon
-nutzt). **Originalitätsprüfung:** `Read_Sig` (antwortet mit Status `0x90`),
-ECDSA secp224r1 über die rohe UID gegen die öffentlichen NXP-Schlüssel –
-#1dev verifiziert als echte EV3.
+Reads without a key: generation, HW/SW version, total/free memory,
+production, certification, UID (fixed/random), ATS/frame size, type and
+settings of the PICC key, applications (unless hidden) and a **feature
+table** of the generation (what the chip can do, what DESFireVault uses of
+it, with an explanation per feature). **Originality check:** `Read_Sig`
+(answers with status `0x90`), ECDSA secp224r1 over the raw UID against the
+public NXP keys – #1dev verified as a genuine EV3.
 
-### Weitere Opt-ins auf Kartenebene
+### Further opt-ins at card level
 
-- **Zufällige UID (Random ID):** Die Karte ist nicht mehr anhand ihrer UID
-  wiedererkennbar. **Nicht umkehrbar.** Systeme, die die UID nutzen (z. B.
-  manche Türsysteme), funktionieren danach nicht mehr. Eigene Bestätigung mit
-  Eintippen eines Bestätigungsworts.
+- **Random UID (random ID):** the card can no longer be recognised by its
+  UID. **Irreversible.** Systems that use the UID (e.g. some door systems)
+  stop working afterwards. Separate confirmation by typing a confirmation
+  word.
 
 ## Tests
 
-- **Ohne Hardware** (laufen überall, auch in der CI): NXP-Testvektoren
-  (AN12343) für EV2-Session-Keys, IVs und MACs; RFC-4493/NIST-Vektoren für
-  CMAC/CBC; RFC-8949-Beispiele für CBOR; BIP39-Vektoren. Die **Software-Karte**
-  (EV3- und EV1-Modus) und der **Software-Authenticator** (PIN-Protokoll 1/2)
-  decken alle Tresor-Abläufe ab. **Fehlerinjektion:** Einrichten, Speichern und
-  Löschen werden an *jeder* Befehlsposition durch einen simulierten
-  Funkabbruch unterbrochen und müssen trotzdem korrekt abschließen.
-- **Mit Hardware** (manuell, nur Entwicklungskarten): `dev-selftest`
-  (Low-Level: Anwendung, Auth, Keys, Dateien) und `dev-vault-selftest`
-  (kompletter Tresor-Ablauf in einer Test-AID). Sie schreiben nur auf Karten
-  aus `dev-cards.local` und ändern nie den PICC-Masterkey.
+- **Without hardware** (run everywhere, in the CI as well): NXP test vectors
+  (AN12343) for EV2 session keys, IVs and MACs; RFC 4493/NIST vectors for
+  CMAC/CBC; RFC 8949 examples for CBOR; BIP39 vectors; the published test
+  vectors of docs/CRYPTO.md. The **software card** (EV3 and EV1 mode) and the
+  **software authenticator** (PIN protocol 1/2) cover all vault flows.
+  **Fault injection:** setup, saving and deleting are interrupted by a
+  simulated radio dropout at *every* command position and still have to
+  finish correctly.
+- **With hardware** (manual, development cards only): `dev-selftest`
+  (low level: application, auth, keys, files), `dev-vault-selftest`
+  (complete vault flow in a test AID) and `dev-clone-selftest` (two cards).
+  They write only to cards from `dev-cards.local` and never change the PICC
+  master key.
 
 ## CI/CD (Gitea Actions)
 
-Ein Workflow `.gitea/workflows/pipeline.yml`. Standard ist **nur aarch64**
-(der Runner auf dem Asahi-Notebook); x86_64 läuft nur auf Wunsch:
+One workflow `.gitea/workflows/pipeline.yml`. The default is **aarch64
+only** (the runner on the Asahi notebook); x86_64 runs only on request:
 
 ```
-aarch64 (Runner fedora-aarch64):  test-aarch64 → rpm-aarch64 ─┐
-deny    (Runner fedora-aarch64)                              ─┼→ release (nur Tag v*)
-x86_64  (Runner fedora, AUS):     test-x86_64  → rpm-x86_64  ─┘  (nur wenn x86 an)
+aarch64 (runner fedora-aarch64):  test-aarch64 → rpm-aarch64 ─┐
+deny    (runner fedora-aarch64)                              ─┼→ release (tag v* only) → github (X.Y.0 or on request)
+x86_64  (runner fedora, OFF):     test-x86_64  → rpm-x86_64  ─┘  (only with x86 on)
 
-test-<arch>  fmt --check, clippy -D warnings, alle Tests, Release-Build
-rpm-<arch>   RPM-Build (Tests erneut in %check, packaging/ci-rpm.sh), als Download
-             des Laufs aufgehoben (auf Branches unsigniert, zum sofortigen
-             Testen); bei einem Release-Tag: Tag muss zu Cargo.toml passen,
-             RPM signieren
-deny         Sicherheitsmeldungen (RustSec), GPL-3-verträgliche Lizenzen,
-             doppelte Crates, Herkunft nur crates.io (deny.toml)
-release      erst wenn alle RPMs des Laufs und deny grün: RPMs in die
-             Gitea-RPM-Registry (Gruppe desfirevault), Release <tag> mit RPMs,
-             SHA256SUMS und dessen Signatur (packaging/ci-release.sh)
+test-<arch>  fmt --check, clippy -D warnings, all tests, release build
+rpm-<arch>   RPM build (tests again in %check, packaging/ci-rpm.sh), kept as
+             a download of the run (unsigned on branches, for testing right
+             away); on a release tag: the tag has to match Cargo.toml, the
+             CHANGELOG.md section has to exist, the RPM is signed
+deny         security advisories (RustSec), GPL-3-compatible licences,
+             duplicate crates, crates.io as the only source (deny.toml)
+release      only when all RPMs of the run and deny are green: RPMs into the
+             Gitea RPM registry (group desfirevault), release <tag> with
+             RPMs, SHA256SUMS and its signature, the CHANGELOG.md section as
+             text (packaging/ci-release.sh)
 ```
 
-**x86_64 einschalten:** Repo-Variable `BUILD_X86=true` (Einstellungen →
-Actions → Variablen; gilt auch für Releases, die dann auf das x86-RPM warten
-und es mit anhängen), `[x86]` in der Commit-Nachricht (nur dieser Push) oder
-„Run workflow“ mit Häkchen „x86“. Für einen Tag läuft genau einer der Jobs
-`release` (nur aarch64) bzw. `release-with-x86_64`.
+**Switching x86_64 on:** repo variable `BUILD_X86=true` (Settings → Actions
+→ Variables; also applies to releases, which then wait for the x86 RPM and
+attach it), `[x86]` in the commit message (this push only) or "Run workflow"
+with the "x86" box ticked. For a tag exactly one of the jobs `release`
+(aarch64 only) or `release-with-x86_64` runs.
 
-Veröffentlicht wird erst im Release-Job – vorher landet nichts in der
-Registry, auch nicht, wenn eine Architektur schon fertig ist.
-Schlägt ein Test fehl, wird nichts signiert, veröffentlicht oder released.
+Publishing happens only in the release job – nothing reaches the registry
+before, not even when one architecture is already done. If a test fails,
+nothing is signed, published or released.
 
-**Releases nur ausdrücklich:** Pushes auf Branches (auch `main`) und Pull
-Requests bauen und testen nur. Ein Release entsteht ausschließlich durch
-einen Tag `v<version>`, der zur Version in `Cargo.toml` passen muss (sonst
-bricht `rpm` vor dem Signieren ab):
+**Releases only explicitly:** pushes to branches (`main` included) and pull
+requests only build and test. A release is made only from a tag
+`v<version>` that has to match the version in `Cargo.toml` (otherwise `rpm`
+stops before signing):
 
 ```
-# Version in Cargo.toml ([workspace.package]) setzen, committen, CI grün abwarten
-git tag -s v1.0.0 -m "DESFireVault 1.0.0"
+# set the version in Cargo.toml ([workspace.package]), add the CHANGELOG.md
+# section, commit, wait for green CI
+git tag -a v1.0.0 -m "DESFireVault 1.0.0"
 git push origin v1.0.0
 ```
 
-- **Runner:** `fedora` (x86_64, auf dem Gitea-Server) und `fedora-aarch64`
-  (Asahi-Laptop, act_runner in Docker unter `~/gitea-runner-aarch64`,
-  auf Benutzerebene registriert, damit er alle Repos bedient). Jobs laufen
-  in frischen Fedora-45-Containern.
-- **Secrets im Repo:** `RPM_SIGNING_KEY` (privater Signierschlüssel),
+- **Runners:** `fedora` (x86_64, on the Gitea server) and `fedora-aarch64`
+  (Asahi laptop, act_runner in Docker under `~/gitea-runner-aarch64`,
+  registered at user level so that it serves all repos). Jobs run in fresh
+  Fedora 45 containers.
+- **Secrets in the repo:** `RPM_SIGNING_KEY` (private signing key),
   `PACKAGE_TOKEN` (package: read/write), `RELEASE_TOKEN` (repository:
-  read/write).
-- **Signierschlüssel:** RSA 4096 „DESFireVault package signing“, Fingerprint
-  `93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`; öffentlicher Teil in
-  `packaging/RPM-GPG-KEY-desfirevault`. Der private Teil existiert nur im
-  Gitea-Secret und im Offline-Backup des Nutzers (ein erster Schlüssel wurde
-  verworfen, weil er versehentlich im Chatverlauf landete).
-- **Paket:** offline gebaut aus vendorten Crates (`cargo vendor`), enthält CLI,
-  KDE-App, `.desktop`-Datei und eine udev-Regel (Proxmark3 für den
-  angemeldeten Benutzer per `uaccess`, ModemManager ignoriert ihn).
+  read/write), `GH_DEPLOY_KEY` and optionally `GH_PUSH_TOKEN` (GitHub copy).
+- **Signing key:** RSA 4096 "DESFireVault package signing", fingerprint
+  `93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`; public part in
+  `packaging/RPM-GPG-KEY-desfirevault`. The private part exists only in the
+  Gitea secret and in the user's offline backup (a first key was discarded
+  because it accidentally ended up in a chat log).
+- **Package:** built offline from vendored crates (`cargo vendor`), contains
+  CLI, KDE app, `.desktop` file and a udev rule (Proxmark3 for the
+  logged-in user via `uaccess`, ignored by ModemManager).
 - Installation: `dnf config-manager addrepo --overwrite --from-repofile=<gitea>/api/packages/<owner>/generic/desfirevault-repo/1/desfirevault.repo`.
-  Die Repo-Datei schreibt `ci-release.sh`: `gpgkey` nennt unseren Paketschlüssel
-  (ebenfalls in der Generic-Registry, weil das Git-Repo privat sein kann) und den
-  Registry-Schlüssel, mit dem Gitea `repomd.xml` signiert (`repo_gpgcheck=1`).
-  Gitea signiert die Pakete selbst nicht; seine eigene `…/rpm/desfirevault.repo`
-  nennt nur den Registry-Schlüssel, dnf scheitert damit an unseren Signaturen
-  (Issue #6).
+  `ci-release.sh` writes the repo file: `gpgkey` names our package key (also
+  in the generic registry, because the Git repo can be private) and the
+  registry key with which Gitea signs `repomd.xml` (`repo_gpgcheck=1`);
+  `metadata_expire=1m`. Gitea does not sign the packages itself; its own
+  `…/rpm/desfirevault.repo` names only the registry key, and dnf fails with
+  it on our signatures (issue #6).
 
-### Kopie auf GitHub (Issue #7)
+### Copy on GitHub (issue #7)
 
-Gitea bleibt das Arbeits-Repo; GitHub (`robrec/DESFireVault`, privat) bekommt
-nur Releases. `packaging/ci-github.sh <Tag>`:
+Gitea stays the working repo; GitHub (`robrec/DESFireVault`) only gets
+releases. `packaging/ci-github.sh <tag>`:
 
-1. lädt die Dateien des **Gitea-Releases** (RPMs, `SHA256SUMS(.asc)`,
-   Schlüssel) und prüft die Prüfsummen – ohne Gitea-Release keine Kopie;
-2. legt **einen Snapshot-Commit** an: Dateistand des Tags, ohne
-   Entwicklungshistorie, Elternteil = der vorige Snapshot auf GitHub. GitHubs
-   `main` ist damit eine Kette „DESFireVault 1.1.0“ → „1.2.0“ → … Autor und
-   Committer neutral (`DESFireVault release`), Datum des Tags; die Nachricht
-   enthält die Spec-Changelog-Einträge seit dem vorigen Snapshot (nur
-   Versionsnummern als Überschrift, ohne Namen);
-3. pusht `main` und den Tag per SSH (Deploy-Key `GH_DEPLOY_KEY`, GitHubs
-   Host-Key fest eingetragen), nie mit Force; endet GitHubs `main` nicht in
-   einem eigenen Snapshot oder ist dort schon eine neuere Version, bricht es
-   ab, ohne etwas zu ändern;
-4. legt das GitHub-Release an und hängt die Dateien an (REST-API mit
-   `GH_PUSH_TOKEN`, Fine-grained, „Contents: Read and write“, nur dieses
-   Repo). Ohne Token wird nur dieser Schritt übersprungen (Warnung im Log);
-   ein späterer Lauf mit Token legt das Release an, ohne den Snapshot zu
-   wiederholen. Ein schon vorhandenes Release bleibt unverändert; ein
-   erneuter Lauf ist harmlos.
+1. downloads the files of the **Gitea release** (RPMs, `SHA256SUMS(.asc)`,
+   key) and verifies the checksums – no Gitea release, no copy;
+2. creates **one snapshot commit**: the file tree of the tag, without the
+   development history, parent = the previous snapshot on GitHub. GitHub's
+   `main` is thus a chain "DESFireVault 1.1.0" → "1.2.0" → … Author and
+   committer are neutral (`DESFireVault release`), date of the tag; the
+   message contains the CHANGELOG.md sections since the previous snapshot;
+3. pushes `main` and the tag over SSH (deploy key `GH_DEPLOY_KEY`, GitHub's
+   host key pinned), never with force; if GitHub's `main` does not end in a
+   snapshot of its own or a newer version is already there, it stops
+   without changing anything;
+4. creates the GitHub release and attaches the files (REST API with
+   `GH_PUSH_TOKEN`, fine-grained, "Contents: Read and write", this repo
+   only). Without the token only this step is skipped (warning in the log);
+   a later run with the token creates the release without repeating the
+   snapshot. For a release that exists already, the files are not uploaded
+   again, only the text is brought up to date; running it again is harmless.
 
-Auslöser: Job `github` der Pipeline für Tags `vX.Y.0` nach dem Release, oder
-das Häkchen „github“ beim manuellen Start; für ein früheres Release der
-Workflow `github.yml` mit dessen Tag. Getestet gegen ein lokales Ziel-Repo
-und eine GitHub-Attrappe mit dem echten Gitea-Release v1.0.0 (Kette,
-Wiederholung, ältere Version, fremder `main`).
+Triggers: job `github` of the pipeline for tags `vX.Y.0` after the release,
+or the "github" box when starting by hand; for an earlier release the
+workflow `github.yml` with its tag. Tested against a local target repo and a
+GitHub mock with the real Gitea release v1.0.0 (chain, repetition, older
+version, foreign `main`); in production since 1.2.0.
 
-## Entwicklungskarten
+## Development cards
 
-- `dev-cards.local` (nicht im Git): Freigabeliste der UIDs, auf die Tests
-  schreiben und die `scripts/format_dev_card` formatieren darf. Implantate und
-  Karten mit echten Daten stehen dort nie.
-- `cards.local.md` (nicht im Git): gemeinsame Referenz Label ↔ UID ↔ Zustand
-  (#1dev–#3dev EV3, #dev4 EV1/eventuell Implantat – nur lesen).
-- Tests nutzen eigene AIDs (`F0DF7E` Low-Level, `F0DF57`–`F0DF5F` Tresor), nie
-  die echte Tresor-AID `F0DF56`; gescheiterte Läufe räumen ihren Test-Tresor
-  selbst auf.
-- `desfirevault watch [--notify]` zeigt live, ob Karte/Implantat/Key Kontakt
-  haben (zum Ausrichten). Lange Abfrageläufe belasten den USB-Port (der Proxmark
-  zieht bei eingeschaltetem Feld viel Strom; ein USB-C-Port des Macs schaltete
-  einmal ab) – daher ein Verbindungsversuch pro Abfrage, ~2 Abfragen/s.
+- `dev-cards.local` (not in Git): allow list of the UIDs that tests may
+  write to and that `scripts/format_dev_card` may format. Implants and cards
+  with real data are never on it.
+- `cards.local.md` (not in Git): shared reference label ↔ UID ↔ state
+  (#1dev–#3dev EV3, #dev4 EV1 key fob – writable, but its foreign
+  applications stay untouched unless agreed).
+- Tests use their own AIDs (`F0DF7E` low level, `F0DF57`–`F0DF5F` vault),
+  never the real vault AID `F0DF56`; failed runs clean up their test vault
+  themselves.
+- `desfirevault watch [--notify]` shows live whether card/implant/key have
+  contact (for positioning). Long polling runs strain the USB port (the
+  Proxmark draws a lot of current with the field on; a USB-C port of the Mac
+  once shut down) – hence one connection attempt per poll, ~2 polls/s.
 
-## Offene Punkte
+## Open points
 
-Version 1.1 ist fertig (s. Meilensteine). Offen, in dieser Reihenfolge:
+Version 1.2 is done (see milestones). Open, in this order:
 
-0. **Auf echter Hardware nachprüfen, was 1.1 neu bringt:** Netzwerk-Trennung
-   (echtes `nmcli networking off`), SSH-Keys im Agent mit echter Karte
-   (Karte weg/zurück), Start im Tray unter Plasma, die neuen Dialoge. Alles
-   ist automatisch getestet, aber nicht von Hand mit Karte.
+0. **Check on real hardware what 1.1 and 1.2 brought:** network disconnect
+   (real `nmcli networking off`), SSH agent mode with a real card (card
+   away/back), start in the tray under Plasma, the new dialogs, About page,
+   PICC dialog with password and factory key. Everything is tested
+   automatically, but not by hand with a card.
+1. ✅ **EV1 tested on real hardware** (2026-11-29, EV1 key fob #dev4, HW
+   01.00 / SW 01.04, 8 KiB): `dev-selftest` (AES with EV1 secure messaging,
+   encrypted backup file with transaction, ChangeKey, access rights) and
+   `dev-vault-selftest` (create vault, unlock, change password and recovery
+   key, two-factor on/off, offline option, delete) passed, as did
+   `dev-clone-selftest` (EV1 → EV3). AES authentication with this key fob
+   occasionally fails on the radio side ("reader did not answer in time");
+   the retries in the vault code catch it. Open: the app with a real vault
+   on EV1.
+2. **Plasma applet** modelled on plasma-vault (state over D-Bus).
+3. **Flipper One:** `.deb` for Flipper OS, operated through the display.
+4. **FIDO2 over NFC** is implemented, but not usable with a Proxmark3 Easy +
+   YubiKey because of the weak coupling; needs a better reader.
+5. **CI:** hardware-in-the-loop job (Proxmark3 + development card at the
+   aarch64 runner), reproducible builds. Raise `p224` to 0.14 once stable
+   (then drop the RUSTSEC-2026-0387 exception in `deny.toml`).
+6. **Random UID** is tested only against the software card – deliberately,
+   because it is irreversible. The tool cannot go back to a DES PICC key
+   (AES only); the pm3 client could.
+7. **Console warnings** (Wayland popup, Kirigami, portal): issue #25.
+8. **Several readers** at once: works with one instance per port; details in
+   issue #26.
+9. **Later:** PC/SC readers, more entry types (issue #24), MIFARE Classic
+   (issue #4), optional FIPS profile (issue #16).
 
-1. ✅ **EV1 auf echter Hardware geprüft** (2026-11-29, EV1-Keyfob #dev4, HW
-   01.00 / SW 01.04, 8 KiB): `dev-selftest` (AES mit EV1 Secure Messaging,
-   verschlüsselte Backup-Datei mit Transaktion, ChangeKey, Zugriffsrechte)
-   und `dev-vault-selftest` (Tresor anlegen, entsperren, Passwort- und
-   Recovery-Wechsel, Zwei-Faktor an/aus, Offline-Option, Löschen) bestanden.
-   Die AES-Anmeldung scheitert bei diesem Keyfob gelegentlich am Funk
-   („reader did not answer in time“); die Wiederholungen im Tresor-Code
-   fangen das ab. Offen: die App mit einem echten Tresor auf EV1.
-2. **Plasma-Applet** nach Vorbild plasma-vault (Status über D-Bus).
-3. **Flipper One:** `.deb` für Flipper OS, Bedienung über das Display.
-4. **FIDO2 per NFC** ist umgesetzt, mit Proxmark3 Easy + YubiKey aber wegen
-   schwacher Kopplung nicht nutzbar; braucht einen besseren Leser.
-5. **CI:** Hardware-in-the-loop-Job (Proxmark3 + Entwicklungskarte am
-   aarch64-Runner), reproduzierbare Builds. `p224` auf 0.14 heben, sobald
-   stabil (dann die Ausnahme RUSTSEC-2026-0387 in `deny.toml` streichen).
-6. **Zufällige UID** ist nur gegen die Software-Karte getestet – bewusst,
-   weil unumkehrbar. Zurück auf einen DES-PICC-Key kann das Tool nicht (nur
-   AES); das ginge mit dem pm3-Client.
-7. **Kleinigkeiten:** Kirigami-Warnungen „Created graphical object was not
-   placed in the graphics scene“ (PageRow erzeugt Seiten mit einem
-   Nicht-Item als Parent) und „Binding loop“ in `PrivateActionToolButton`
-   stammen aus Kirigami selbst und sind harmlos; Wayland-Warnung zum
-   Tray-Menü (`Failed to create grabbing popup`) prüfen.
-8. **Später:** PC/SC-Leser, Klonen auf eine zweite Karte, SLIP39.
+## Milestones
 
-## Meilensteine
-
-1. ✅ Repo, pm3-Transport, `GetVersion` an echter Karte, Firmware-Updater.
-2. ✅ DESFire EV2 Secure Messaging (AES-128), Hardware-Selbsttest.
-3. ✅ Tresor-Kern: Kopf und Schlüsselplätze, Einträge, gehärteter Speicher,
-   Robustheit bei Funkabbrüchen, CLI `init` / `add` / `list` / `show` /
-   `remove` / `passwd` / `add-recovery` / `wipe`.
-4. ✅ FIDO2 (hmac-secret) als Schlüsselplatz – per USB auf echter Hardware
-   geprüft (YubiKey 5); NFC umgesetzt, aber s. Offene Punkte.
-5. ✅ KDE-App (Kirigami, Tray-Icon) mit Einrichten, Entsperren, Einträgen,
-   Hinzufügen mit Kontrollfragen, Karteninformation, Karteneinstellungen
-   (PICC-Opt-ins, auf echten EV3 geprüft) und Tresor-Einstellungen.
-6. ✅ CI/CD: gestaffelte Pipeline, signierte RPMs, Registry, Releases nur per
-   Tag, `cargo deny`.
-7. ✅ **Version 1.0.0:** Zwei-Faktor (2 von n, auf echter EV3 geprüft),
-   benannte Entsperrmethoden und „Welcher Key ist das?“, Passwörter ab
-   8 Zeichen mit Warnung, deutsche Übersetzung, vollständige SSH-Prüfung.
-8. ✅ **1.0.3:** Netzwerk aus, solange der Tresor offen ist (Issue #1);
-   dnf-Repo-Datei mit beiden Schlüsseln (Issue #6).
-   **1.0.4:** SSH-Keys im SSH-Agent, solange Tresor offen und Karte da
-   (Issue #2).
-9. ✅ **Version 1.1.0** (Meilenstein v1.1): alles aus 1.0.1–1.0.4, dazu
-   Start bei der Anmeldung im Tray (Issue #10), klarere Dialoge für
-   Passwort ändern und Umbenennen (Issue #9), Kopie jedes Releases `X.Y.0`
-   nach GitHub (Issue #7).
-10. ✅ **Version 1.2.0** (Meilenstein v1.2): Klonen auf eine zweite Karte
-    (#15), SSH-Agent-Modus (#17), Backup-Datei (#18), Doku zu Speicher,
-    Sicherheitsfunktionen und Kryptographie (#19–#21), Über-Seite (#22),
-    UI-Anpassungen (#23); EV1 auf echter Hardware geprüft.
-11. ⏳ v1.5: MIFARE Classic und Übersicht aller Kartentypen in der App (Issue
-    #4), optionales FIPS-Profil (#16); Applet, Flipper One.
+1. ✅ Repo, pm3 transport, `GetVersion` on a real card, firmware updater.
+2. ✅ DESFire EV2 secure messaging (AES-128), hardware self-test.
+3. ✅ Vault core: header and key slots, entries, hardened memory, robustness
+   against radio dropouts, CLI `init` / `add` / `list` / `show` / `remove` /
+   `passwd` / `add-recovery` / `wipe`.
+4. ✅ FIDO2 (hmac-secret) as a key slot – tested over USB on real hardware
+   (YubiKey 5); NFC implemented, but see open points.
+5. ✅ KDE app (Kirigami, tray icon) with setup, unlock, entries, adding with
+   verification questions, card information, card settings (PICC opt-ins,
+   tested on real EV3s) and vault settings.
+6. ✅ CI/CD: staged pipeline, signed RPMs, registry, releases only by tag,
+   `cargo deny`.
+7. ✅ **Version 1.0.0:** two-factor (2 of n, tested on a real EV3), named
+   unlock methods and "Which key is this?", passwords from 8 characters with
+   a warning, German translation, full SSH validation.
+8. ✅ **1.0.3:** network off while the vault is open (issue #1); dnf repo
+   file with both keys (issue #6). **1.0.4:** SSH keys in the SSH agent
+   while the vault is open and the card present (issue #2).
+9. ✅ **Version 1.1.0** (milestone v1.1): everything from 1.0.1–1.0.4, plus
+   start at login in the tray (issue #10), clearer dialogs for changing the
+   password and renaming (issue #9), copy of every release `X.Y.0` to GitHub
+   (issue #7).
+10. ✅ **Version 1.2.0** (milestone v1.2): cloning to a second card (#15),
+    SSH agent mode (#17), backup file (#18), documentation of memory use,
+    security features and cryptography (#19–#21), About page (#22), UI
+    changes (#23); EV1 tested on real hardware. 1.2.1: PICC keys as
+    passwords, factory key preselected.
+11. ⏳ v1.3: documentation in English (#27), console warnings (#25),
+    several readers (#26), more entry types (#24).
+12. ⏳ v1.5: MIFARE Classic and an overview of all card types in the app
+    (issue #4), optional FIPS profile (#16); applet, Flipper One.

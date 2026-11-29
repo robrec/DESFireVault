@@ -1,4 +1,4 @@
-//! Writes the test vectors of docs/KRYPTO.md: backup files of two vaults
+//! Writes the test vectors of docs/CRYPTO.md: backup files of two vaults
 //! with published credentials (never use them for anything real).
 //!
 //!   cargo run -p vault --example test_vectors -- docs/vectors

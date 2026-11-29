@@ -99,6 +99,17 @@ install -Dm0644 packaging/70-desfirevault-proxmark3.rules %{buildroot}%{_udevrul
 %{_udevrulesdir}/70-desfirevault-proxmark3.rules
 
 %changelog
+* Sun Nov 29 2026 bartzi - 1.2.2-1
+- Docs in English (README, DESIGN, CHANGELOG, docs/CRYPTO.md,
+  docs/SECURITY-FEATURES.md) (#27)
+- Start page shows a card being placed on a reader; Matrix room as
+  contact; clone dialog preselects the factory key
+
+* Sun Nov 29 2026 bartzi - 1.2.1-1
+- Card settings: formatting / settings / random UID no longer fail with
+  "at least 12 characters"; PICC keys as passwords by default, the
+  factory key preselected on factory cards
+
 * Sun Nov 29 2026 bartzi - 1.2.0-1
 - Version 1.2 (milestone v1.2): about page (#22); rename entries, warning
   before a BIP39 seed is shown, footer with card type and free memory,

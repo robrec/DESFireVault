@@ -1,7 +1,7 @@
 # Rust
 /target/
 
-# Lokaler Proxmark3-Checkout (Referenz / Gegentests), nicht Teil dieses Repos
+# Local proxmark3 checkout (reference / cross-checks), not part of this repo
 /proxmark3/
 
 # Editor / OS
@@ -10,7 +10,7 @@
 *.swp
 .DS_Store
 
-# Lokale Liste der Entwicklungskarten (UIDs, Keys, Zustand)
+# Local list of the development cards (UIDs, keys, state)
 /cards.local.md
 /dev-cards.local
 

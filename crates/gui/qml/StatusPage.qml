@@ -11,9 +11,14 @@ Kirigami.Page {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.gridUnit * 4
+        // Reader ready, no card: a card coming down onto a reader
+        // (scripts/make_tray_icons.py), not the shield of the vault. Given as
+        // icon.name: PlaceholderMessage uses icon.source only if it is text.
+        icon.color: page.backend.state === "noCard" ? "transparent" : Kirigami.Theme.textColor
         icon.name: {
             switch (page.backend.state) {
             case "noReader": return "network-disconnect";
+            case "noCard": return Qt.resolvedUrl("../icons/place-card.svg").toString();
             case "notDesfire": return "dialog-warning";
             case "unfinished": return "dialog-warning";
             default: return "security-high";

@@ -29,6 +29,8 @@ fn main() {
         "icons/tray-agent.svg",
         "icons/tray-agent-away.svg",
         "icons/tray-agent-warn.svg",
+        // Start page "place your card" (same script).
+        "icons/place-card.svg",
     ])
     .qt_module("Gui")
     .qt_module("Quick")

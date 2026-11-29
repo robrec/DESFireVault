@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Independent reference implementation of the DESFireVault format
-(docs/KRYPTO.md): opens a backup file (.dfvbak) with the password and/or the
+(docs/CRYPTO.md): opens a backup file (.dfvbak) with the password and/or the
 recovery key and prints the entries. Written from the specification, not
 from the Rust code, so that other tools and auditors can check it.
 
@@ -215,7 +215,7 @@ def kek_for(hdr, s, password, recovery):
         return hkdf(a, vid, b"DFV1 kek password", 32)
     if s["kind"] == KIND_RECOVERY and recovery is not None:
         return hkdf(recovery, s["salt"] + vid, b"DFV1 kek recovery", 32)
-    return None  # FIDO2 slots need the security key (hmac-secret), see KRYPTO.md
+    return None  # FIDO2 slots need the security key (hmac-secret), see CRYPTO.md
 
 
 def open_slots(hdr, password, recovery):

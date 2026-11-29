@@ -656,7 +656,7 @@ mod tests {
         assert!(v.clone_to(&mut d).is_err());
     }
 
-    /// The published test vectors of docs/KRYPTO.md still open as documented.
+    /// The published test vectors of docs/CRYPTO.md still open as documented.
     #[test]
     fn published_test_vectors() {
         let rk = RecoveryKey::parse("HWOD-ATIE-N3UI-ZFPS-MFGE-FTGQ-UCAW-JMGJ-FV7A").unwrap();

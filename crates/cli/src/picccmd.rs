@@ -52,13 +52,23 @@ fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<PiccKey> {
     eprintln!("The card's PICC master key is a {} key.", kt.label());
     if !aes {
         wrap(
-            "A card in factory state has a DES key of 16 zero bytes (NXP data sheet) - \
-             type 32 zeros if your card was never changed. DESFireVault never tries it on its own.",
+            "A card in factory state has a DES key of 16 zero bytes (NXP data sheet). \
+             The card is only asked once you confirm.",
         );
-    }
-    if aes {
-        let a = line("Is the current key a (h)ex key or derived from a (p)assword? [h/p] ")?;
-        if a.eq_ignore_ascii_case("p") {
+        let a = line("Current key: the (f)actory key, a (p)assword or a (h)ex key? [F/p/h] ")?;
+        match a.to_lowercase().as_str() {
+            "" | "f" => {
+                return Ok(PiccKey::from_hex(&"00".repeat(16), false).expect("factory key"));
+            }
+            "p" => {
+                let pw = secret_prompt("Current PICC password (hidden): ")?;
+                return Ok(PiccKey::Aes(AesKey(derive(&pw)?)));
+            }
+            _ => {}
+        }
+    } else {
+        let a = line("Current key: a (p)assword or a (h)ex key? [P/h] ")?;
+        if !a.eq_ignore_ascii_case("h") {
             let pw = secret_prompt("Current PICC password (hidden): ")?;
             return Ok(PiccKey::Aes(AesKey(derive(&pw)?)));
         }
@@ -209,10 +219,10 @@ pub fn change_key(port: &str) -> Result<()> {
 
     let new = loop {
         let a = line(
-            "New AES key: (g)enerate a random one, (e)nter your own in hex, or derive it from a (p)assword? [g/e/p] ",
+            "New AES key: derive it from a (p)assword, (g)enerate a random one, or (e)nter your own in hex? [P/g/e] ",
         )?;
         match a.to_lowercase().as_str() {
-            "g" | "" => {
+            "g" => {
                 let k: [u8; 16] = desfire::crypto::random();
                 let hexk = Zeroizing::new(hex::encode_upper(k));
                 eprintln!();
@@ -235,7 +245,7 @@ pub fn change_key(port: &str) -> Result<()> {
                 }
                 break AesKey(k);
             }
-            "p" => {
+            "p" | "" => {
                 wrap(
                     "The key is derived from the password with Argon2id (DESIGN.md describes how, so \
                      other tools can do the same). Easier to remember than hex - but someone who \

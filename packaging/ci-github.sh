@@ -108,7 +108,7 @@ git push "$url" "${commit}:refs/heads/main" "${commit}:refs/tags/${TAG}"
 release_body() {
     local fpr
     fpr=$(gpg --with-colons --show-keys "$work/assets/RPM-GPG-KEY-desfirevault" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    printf 'DESFireVault %s.\n\n## Änderungen\n%s\n\n## Pakete\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
+    printf 'DESFireVault %s.\n\n## Changes\n%s\n\n## Packages\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
         "$version" "$(cat "$work/changes")" "$fpr"
 }
 if [ -z "${GH_PUSH_TOKEN:-}" ]; then

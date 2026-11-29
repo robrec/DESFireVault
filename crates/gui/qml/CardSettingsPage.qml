@@ -154,16 +154,19 @@ Kirigami.ScrollablePage {
             action = a;
             newKey = "";
             currentKey.text = "";
-            currentIsPassword.checked = false;
+            // Factory key type: the factory key is preselected (and shown);
+            // otherwise a password - hex keys are the exception.
+            if (page.settings && page.settings.factoryKeyType) currentFactory.checked = true;
+            else currentPassword.checked = true;
             ownKey.text = "";
             ownKey2.text = "";
             newPassword.text = "";
             newPassword2.text = "";
             typeBack.text = "";
             confirmWord.text = "";
-            generated.checked = true;
+            fromPassword.checked = true;
             open();
-            currentKey.forceActiveFocus();
+            if (!currentFactory.checked) currentKey.forceActiveFocus();
         }
 
         onClosed: {
@@ -181,7 +184,10 @@ Kirigami.ScrollablePage {
             generated.checked ? (newKey.length === 32 && typeBack.text.replace(/\s/g, "").toUpperCase() === newKey)
             : fromPassword.checked ? (newPassword.text.length >= 12 && newPassword.text === newPassword2.text)
             : (/^[0-9A-Fa-f]{32}$/.test(ownKey.text.replace(/\s/g, "")) && ownKey.text === ownKey2.text))
-        readonly property bool currentOk: currentIsPassword.checked ? currentKey.text.length >= 12
+        // DES factory key of a new card: 16 zero bytes (NXP data sheet).
+        readonly property string factoryKey: "00000000000000000000000000000000"
+        readonly property bool currentOk: currentFactory.checked ? true
+            : currentPassword.checked ? currentKey.text.length >= 12
             : currentKey.text.replace(/\s/g, "").length >= 16
         readonly property bool ready: currentOk && keyOk && confirmWord.text.toUpperCase() === word
 
@@ -192,11 +198,15 @@ Kirigami.ScrollablePage {
                 enabled: piccDialog.ready && !page.backend.busy
                 onTriggered: {
                     // Keys from a password: Argon2id in Rust (about a second each).
-                    const cur = currentIsPassword.checked ? page.backend.piccKeyFromPassword(currentKey.text)
+                    const cur = currentFactory.checked ? piccDialog.factoryKey
+                        : currentPassword.checked ? page.backend.piccKeyFromPassword(currentKey.text)
                         : currentKey.text.replace(/\s/g, "");
-                    const next = piccDialog.action === "changeKey" && fromPassword.checked
-                        ? page.backend.piccKeyFromPassword(newPassword.text) : piccDialog.chosenKey;
-                    if (cur.length === 0 || next.length === 0) {
+                    // A new key only when changing the key (the other actions
+                    // have none - checking it made formatting fail).
+                    const next = piccDialog.action !== "changeKey" ? ""
+                        : fromPassword.checked ? page.backend.piccKeyFromPassword(newPassword.text)
+                        : piccDialog.chosenKey;
+                    if (cur.length === 0 || (piccDialog.action === "changeKey" && next.length === 0)) {
                         applicationWindow().showBanner(qsTr("A PICC password needs at least 12 characters."), false);
                         return;
                     }
@@ -211,39 +221,70 @@ Kirigami.ScrollablePage {
         ColumnLayout {
             spacing: Kirigami.Units.largeSpacing
 
-            Kirigami.PasswordField {
-                id: currentKey
+            QQC2.Label {
                 Layout.fillWidth: true
-                placeholderText: currentIsPassword.checked ? qsTr("Current PICC password")
-                    : page.settings && !page.settings.factoryKeyType ? qsTr("Current PICC master key (32 hex digits)") : qsTr("Current PICC master key (16 or 32 hex digits)")
-                font.family: currentIsPassword.checked ? Kirigami.Theme.defaultFont.family : "monospace"
+                wrapMode: Text.WordWrap
+                text: qsTr("Current PICC master key of the card:")
             }
-            QQC2.CheckBox {
-                id: currentIsPassword
-                visible: page.settings !== null && !page.settings.factoryKeyType
-                text: qsTr("The current key was derived from a password")
+            QQC2.ButtonGroup { id: currentMode }
+            QQC2.RadioButton {
+                id: currentFactory
+                QQC2.ButtonGroup.group: currentMode
+                visible: page.settings !== null && page.settings.factoryKeyType
+                text: qsTr("Factory key (16 zero bytes, as delivered)")
+            }
+            QQC2.RadioButton {
+                id: currentPassword
+                QQC2.ButtonGroup.group: currentMode
+                text: qsTr("Password")
+            }
+            QQC2.RadioButton {
+                id: currentHex
+                QQC2.ButtonGroup.group: currentMode
+                text: qsTr("Hex key")
             }
             QQC2.Label {
                 Layout.fillWidth: true
-                visible: page.settings !== null && page.settings.factoryKeyType
+                visible: currentFactory.checked
+                wrapMode: Text.WordWrap
+                font.family: "monospace"
+                text: piccDialog.factoryKey.replace(/(.{4})/g, "$1 ").trim()
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                visible: currentFactory.checked
                 wrapMode: Text.WordWrap
                 opacity: 0.7
                 font: Kirigami.Theme.smallFont
-                text: qsTr("A card in factory state has a DES key of 16 zero bytes (NXP data sheet): type 32 zeros if it was never changed. DESFireVault never tries it on its own.")
+                text: qsTr("A card in factory state has a DES key of 16 zero bytes (NXP data sheet). If the key was changed, choose password or hex key. The card is only asked once you confirm.")
+            }
+            Kirigami.PasswordField {
+                id: currentKey
+                visible: !currentFactory.checked
+                Layout.fillWidth: true
+                placeholderText: currentPassword.checked ? qsTr("Current PICC password")
+                    : page.settings && !page.settings.factoryKeyType ? qsTr("Current PICC master key (32 hex digits)") : qsTr("Current PICC master key (16 or 32 hex digits)")
+                font.family: currentPassword.checked ? Kirigami.Theme.defaultFont.family : "monospace"
             }
 
             // New key (change key only)
             ColumnLayout {
                 visible: piccDialog.action === "changeKey"
                 Layout.fillWidth: true
+                QQC2.ButtonGroup { id: newMode }
+                QQC2.RadioButton {
+                    id: fromPassword
+                    QQC2.ButtonGroup.group: newMode
+                    text: qsTr("Derive the key from a password (recommended)")
+                    checked: true
+                }
                 QQC2.RadioButton {
                     id: generated
-                    text: qsTr("Generate a random AES key (recommended)")
-                    checked: true
+                    QQC2.ButtonGroup.group: newMode
+                    text: qsTr("Generate a random AES key")
                     onToggled: if (checked && piccDialog.newKey.length === 0) piccDialog.newKey = page.backend.generatePiccKey()
                 }
-                QQC2.RadioButton { id: own; text: qsTr("Enter my own AES key") }
-                QQC2.RadioButton { id: fromPassword; text: qsTr("Derive the key from a password") }
+                QQC2.RadioButton { id: own; QQC2.ButtonGroup.group: newMode; text: qsTr("Enter my own AES key (hex)") }
                 QQC2.Button {
                     visible: generated.checked && piccDialog.newKey.length === 0
                     text: qsTr("Generate key")

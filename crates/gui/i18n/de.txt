@@ -210,9 +210,6 @@ de: Aktueller PICC-Masterkey (32 Hex-Ziffern)
 en: Current PICC master key (16 or 32 hex digits)
 de: Aktueller PICC-Masterkey (16 oder 32 Hex-Ziffern)
 
-en: A card in factory state has a DES key of 16 zero bytes (NXP data sheet): type 32 zeros if it was never changed. DESFireVault never tries it on its own.
-de: Eine Karte im Werkszustand hat einen DES-Schlüssel aus 16 Nullbytes (NXP-Datenblatt): Tippen Sie 32 Nullen, wenn er nie geändert wurde. DESFireVault probiert ihn nie von selbst.
-
 en: Generate a random AES key (recommended)
 de: Zufälligen AES-Schlüssel erzeugen (empfohlen)
 
@@ -1886,11 +1883,8 @@ de: Speichert Seeds, Passphrasen, Passwörter und SSH-Keys verschlüsselt auf MI
 en: Author:
 de: Autor:
 
-en: E-mail:
-de: E-Mail:
-
-en: Matrix:
-de: Matrix:
+en: Matrix room:
+de: Matrix-Raum:
 
 en: Source code:
 de: Quellcode:
@@ -2001,3 +1995,26 @@ de: Bei jedem Antippen schreibt die Karte einen frischen, signierten Wert in ein
 
 en: Limits how long a transaction may take, against slow relay attacks.
 de: Begrenzt, wie lange eine Transaktion dauern darf – gegen langsame Relay-Angriffe.
+
+# --- PICC key: password first, factory key preselected ---
+en: Current PICC master key of the card:
+de: Aktueller PICC-Masterkey der Karte:
+
+en: Factory key (16 zero bytes, as delivered)
+de: Werksschlüssel (16 Null-Bytes, wie ausgeliefert)
+
+
+en: Hex key
+de: Hex-Key
+
+en: A card in factory state has a DES key of 16 zero bytes (NXP data sheet). If the key was changed, choose password or hex key. The card is only asked once you confirm.
+de: Eine Karte im Werkszustand hat einen DES-Schlüssel aus 16 Null-Bytes (NXP-Datenblatt). Wurde der Schlüssel geändert, wählen Sie Passwort oder Hex-Key. Die Karte wird erst gefragt, wenn Sie bestätigen.
+
+en: Derive the key from a password (recommended)
+de: Schlüssel aus einem Passwort ableiten (empfohlen)
+
+en: Generate a random AES key
+de: Zufälligen AES-Schlüssel erzeugen
+
+en: Enter my own AES key (hex)
+de: Eigenen AES-Schlüssel eingeben (hex)

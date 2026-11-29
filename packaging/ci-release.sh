@@ -83,10 +83,10 @@ fpr=$(gpg --with-colons --show-keys packaging/RPM-GPG-KEY-desfirevault | awk -F:
 body=$(cat <<EOT
 DESFireVault ${version} (${SHA:0:7}, pipeline run ${RUN}).
 
-## Änderungen
+## Changes
 ${changes}
 
-## Pakete
+## Packages
 
 RPMs for Fedora (${arches}), signed with the key \`DESFireVault package signing\`
 (fingerprint \`${fpr}\`, attached as \`RPM-GPG-KEY-desfirevault\`).

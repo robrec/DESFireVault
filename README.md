@@ -1,104 +1,102 @@
 # DESFireVault
 
-Speichert die wichtigsten Geheimnisse – BIP39-Seeds, Passphrasen,
-Krypto-Master-Seeds – passwortverschlüsselt auf MIFARE-DESFire-Karten und
-DESFire-NFC-Implantaten. Gedacht als Backup oder, beim Implantat, als
-Tresor, den man immer dabei hat.
+Stores your most important secrets – BIP39 seeds, passphrases, crypto master
+seeds – password-encrypted on MIFARE DESFire cards and DESFire NFC implants.
+Meant as a backup or, with an implant, as a vault you always carry with you.
 
-> **Status:** Version 1.2 – CLI und KDE-App, DESFire EV2/EV3 (EV1 mit
-> Einschränkungen, auf einem echten EV1-Keyfob geprüft), Passwort,
-> FIDO2-Security-Key per USB und Recovery-Key, Zwei-Faktor (2 von n),
-> Warnung vor Mitschauen, Netzwerk-Trennung und SSH-Agent als Opt-in, Start
-> im Tray. Junges Projekt: bitte vorerst **nur Test-Seeds** speichern.
+> **Status:** version 1.2 – CLI and KDE app, DESFire EV2/EV3 (EV1 with
+> limitations, tested on a real EV1 key fob), password, FIDO2 security key
+> over USB and recovery key, two-factor (2 of n), warning about onlookers,
+> network disconnect and SSH agent as opt-ins, start in the tray. A young
+> project: please store **test seeds only** for now.
 
-Konzept und Entscheidungen: [DESIGN.md](DESIGN.md). Kryptographie und
-Datenformate byte-genau, für andere Werkzeuge und Auditoren:
-[docs/KRYPTO.md](docs/KRYPTO.md) (mit unabhängiger Referenzimplementierung
-`scripts/dfv_open.py` und Testvektoren). Welche Sicherheitsfunktionen
-DESFireVault nutzt und welche Kartentypen (DESFire EV1–EV3, zum Vergleich
-MIFARE Classic) sie können: [docs/SICHERHEITSFUNKTIONEN.md](docs/SICHERHEITSFUNKTIONEN.md).
-Speicherbedarf pro Eintrag und Funktion: Abschnitt „Speicherbedarf auf der
-Karte“ unten.
+Concept and decisions: [DESIGN.md](DESIGN.md). Cryptography and data formats
+byte by byte, for other tools and auditors: [docs/CRYPTO.md](docs/CRYPTO.md)
+(with an independent reference implementation `scripts/dfv_open.py` and test
+vectors). Which security features DESFireVault uses and which card types
+(DESFire EV1–EV3, MIFARE Classic for comparison) have them:
+[docs/SECURITY-FEATURES.md](docs/SECURITY-FEATURES.md). Memory needed per
+entry and feature: section "Memory usage on the card" below. Changes per
+version: [CHANGELOG.md](CHANGELOG.md).
 
-## Voraussetzungen
+## Requirements
 
-- Linux (x86_64 oder aarch64), später Flipper One
-- Proxmark3 (getestet: Proxmark3 Easy 512 KB) mit **passender Firmware**, siehe unten
-- MIFARE DESFire EV2 oder EV3 (getestet: EV3 8K); EV1 mit Einschränkungen
-  (getestet: EV1-Keyfob 8K)
-  (Hinweise werden angezeigt, siehe DESIGN.md)
-- Rust ≥ 1.85 (`rustup`) zum Selbstbauen
-- Zugriff auf den Proxmark3: die udev-Regel aus dem RPM gibt ihn dem
-  angemeldeten Benutzer; beim Selbstbauen ohne RPM die Gruppe `dialout`
-- Optional: NetworkManager (Netzwerk-Trennung), `ssh-agent` und
-  `ksshaskpass` (SSH-Keys im Agent)
+- Linux (x86_64 or aarch64), later Flipper One
+- Proxmark3 (tested: Proxmark3 Easy 512 KB) with **matching firmware**, see below
+- MIFARE DESFire EV2 or EV3 (tested: EV3 8K); EV1 with limitations
+  (tested: EV1 key fob 8K; the app shows what is missing, see DESIGN.md)
+- Rust ≥ 1.85 (`rustup`) to build it yourself
+- Access to the Proxmark3: the udev rule from the RPM grants it to the
+  logged-in user; when building without the RPM, the `dialout` group
+- Optional: NetworkManager (network disconnect), `ssh-agent` and
+  `ksshaskpass` (SSH keys in the agent)
 
-## Proxmark3-Firmware aktualisieren
+## Updating the Proxmark3 firmware
 
-DESFireVault spricht direkt mit der Proxmark3-Firmware. Die Firmware muss zum
-Stand der lokalen proxmark3-Quellen passen (Capabilities v13, neues
-14a-Reader-Format). Eine ältere Firmware erkennt `desfirevault probe` an der
-Meldung `Capabilities: v6 (driver expects v13)` und daran, dass keine Karte
-gefunden wird.
+DESFireVault talks to the Proxmark3 firmware directly. The firmware has to
+match the local proxmark3 sources (capabilities v13, new 14a reader format).
+`desfirevault probe` recognises older firmware by the message
+`Capabilities: v6 (driver expects v13)` and by finding no card.
 
-Das Hilfsskript [`scripts/firmware_updater`](scripts/firmware_updater) baut
-Bootloader, Firmware und pm3-Client aus dem proxmark3-Checkout und flasht sie:
+The helper script [`scripts/firmware_updater`](scripts/firmware_updater)
+builds bootloader, firmware and pm3 client from the proxmark3 checkout and
+flashes them:
 
 ```sh
-scripts/firmware_updater                 # prüfen, bauen, nachfragen, flashen
-scripts/firmware_updater --install-deps  # fehlende Build-Pakete installieren (sudo)
-scripts/firmware_updater --build-only    # nur bauen
-scripts/firmware_updater --pull          # vorher proxmark3-Checkout aktualisieren
-scripts/firmware_updater --skip-env-check  # Umgebungsprüfung überspringen (bei Fehlalarm)
-scripts/firmware_updater --help          # alle Optionen
+scripts/firmware_updater                 # check, build, ask, flash
+scripts/firmware_updater --install-deps  # install missing build packages (sudo)
+scripts/firmware_updater --build-only    # build only
+scripts/firmware_updater --pull          # update the proxmark3 checkout first
+scripts/firmware_updater --skip-env-check  # skip the environment check (false alarm)
+scripts/firmware_updater --help          # all options
 ```
 
-Was das Skript tut:
+What the script does:
 
-1. Sucht den proxmark3-Checkout: `--pm3-dir`, `$PM3_DIR`, `./proxmark3` oder
+1. Finds the proxmark3 checkout: `--pm3-dir`, `$PM3_DIR`, `./proxmark3` or
    `../proxmark3`.
-2. Prüft die Build-Umgebung mit `configure_environment.sh` aus dem
-   proxmark3-Repo. Mit `--install-deps` installiert es fehlende Pakete.
-3. Baut für `PLATFORM=PM3GENERIC` (Proxmark3 Easy), andere Geräte über
+2. Checks the build environment with `configure_environment.sh` from the
+   proxmark3 repo. With `--install-deps` it installs missing packages.
+3. Builds for `PLATFORM=PM3GENERIC` (Proxmark3 Easy), other devices via
    `--platform`.
-4. Prüft vor dem Flashen:
-   - ob ein Iceman-Bootloader vorhanden ist,
-   - ob die udev-Regel installiert ist,
-   - ob **ModemManager** läuft. ModemManager wird auf Nachfrage während des
-     Flashens gestoppt und danach wieder gestartet. Funkt er beim Flashen des
-     Bootloaders dazwischen, ist der Proxmark3 nur noch per JTAG zu retten.
-5. Flasht erst nach Bestätigung und prüft danach mit `hw version`.
+4. Checks before flashing:
+   - whether an Iceman bootloader is present,
+   - whether the udev rule is installed,
+   - whether **ModemManager** is running. On request ModemManager is stopped
+     while flashing and started again afterwards. If it interferes while the
+     bootloader is being flashed, only JTAG can save the Proxmark3.
+5. Flashes only after confirmation and then checks with `hw version`.
 
-Das Skript verändert keine Karten, es schreibt nur auf den Proxmark3.
-Mit `--no-bootrom` wird nur die Firmware geflasht, nicht der Bootloader.
+The script does not touch any card; it only writes to the Proxmark3.
+`--no-bootrom` flashes only the firmware, not the bootloader.
 
-## Bauen und ausprobieren
+## Building and trying it out
 
 ```sh
 cargo build --release
 cargo test
-./target/release/desfirevault probe            # Standard: /dev/ttyACM0
+./target/release/desfirevault probe            # default: /dev/ttyACM0
 ./target/release/desfirevault probe --port /dev/ttyACM1
 ```
 
-`probe` zeigt Firmware, UID/ATQA/SAK/ATS sowie Generation, Speichergröße und
-EV2-Unterstützung der aufgelegten DESFire-Karte.
+`probe` shows the firmware, UID/ATQA/SAK/ATS and the generation, memory size
+and EV2 support of the DESFire card on the reader.
 
-### Karte oder Implantat ausrichten
+### Positioning a card or implant
 
 ```sh
 ./target/release/desfirevault watch
-./target/release/desfirevault watch --aes-check <AID>   # reicht die Energie auch für AES?
+./target/release/desfirevault watch --aes-check <AID>   # is there enough power for AES as well?
 ```
 
-Zeigt live (etwa 3× pro Sekunde), ob ein Chip Kontakt hat, mit Stabilitätsanzeige
-über die letzten 10 Versuche und einem Piepton beim ersten Kontakt. Nur lesend.
-Hilfreich bei Implantaten, die sehr positionsempfindlich sind.
+Shows live (about 3 times a second) whether a chip has contact, with a
+stability indicator over the last 10 attempts and a beep on first contact.
+Read-only. Useful for implants, which are very sensitive to position.
 
 ## Installation (Fedora)
 
-Signierte RPMs aus der Gitea-Registry (aarch64; x86_64 wird nur auf
-Anfrage gebaut, s. CI/CD):
+Signed RPMs from the Gitea registry (aarch64; x86_64 is built only on
+request, see CI/CD):
 
 ```sh
 sudo dnf config-manager addrepo --overwrite \
@@ -106,360 +104,360 @@ sudo dnf config-manager addrepo --overwrite \
 sudo dnf install desfirevault
 ```
 
-Bitte diese Repo-Datei nehmen, nicht die von Gitea erzeugte
-(`…/rpm/desfirevault.repo`): Die nennt nur den Schlüssel der Registry, der die
-Metadaten signiert, nicht die Pakete; dnf bricht dann mit „Import of the key
-didn't help, wrong key?“ ab. Unsere nennt beide Schlüssel und prüft auch die
-Metadaten (`repo_gpgcheck=1`). `--overwrite` ersetzt eine schon angelegte
-Gitea-Repo-Datei.
+Please use this repo file, not the one Gitea generates
+(`…/rpm/desfirevault.repo`): that one names only the registry key, which
+signs the metadata, not the packages; dnf then stops with "Import of the key
+didn't help, wrong key?". Ours names both keys and checks the metadata too
+(`repo_gpgcheck=1`). `--overwrite` replaces a Gitea repo file that is
+already set up.
 
-**Aktualisieren:** `sudo dnf upgrade --refresh desfirevault`. Ohne `--refresh`
-nimmt dnf zwischengespeicherte Repo-Daten; die Repo-Datei (ab dem nächsten
-Release nach 1.1.0) lässt sie nach einer Minute verfallen, ältere nach dnfs
-Standard von 48 Stunden. Eine schon angelegte Repo-Datei bekommt das mit
+**Updating:** `sudo dnf upgrade --refresh desfirevault`. Without `--refresh`
+dnf uses cached repo data; the repo file (from the first release after
+1.1.0) lets it expire after one minute, older ones after dnf's default of 48
+hours. An existing repo file gets this with
 `sudo dnf config-manager setopt gitea-bartzi-desfirevault.metadata_expire=1m`.
 
-Signierschlüssel: `packaging/RPM-GPG-KEY-desfirevault`, Fingerprint
-`93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`. Das Paket bringt eine
-udev-Regel mit, die dem angemeldeten Benutzer den Proxmark3 freigibt (keine
-`dialout`-Gruppe nötig).
+Signing key: `packaging/RPM-GPG-KEY-desfirevault`, fingerprint
+`93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`. The package ships a
+udev rule that grants the logged-in user access to the Proxmark3 (no
+`dialout` group needed).
 
-## KDE-App
+## KDE app
 
 <table>
   <tr>
-    <td align="center"><img src="pictures/01-no_card.png" width="260" alt="Start: Karte oder Implantat auflegen"><br>Start: Karte oder Implantat auflegen</td>
-    <td align="center"><img src="pictures/02-card_found_2fa.png" width="260" alt="Karte erkannt: Zwei-Faktor-Tresor entsperren"><br>Karte erkannt: Zwei-Faktor-Tresor,<br>zwei beliebige Methoden geben</td>
+    <td align="center"><img src="pictures/01-no_card.png" width="260" alt="Start: place a card or implant"><br>Start: place a card or implant</td>
+    <td align="center"><img src="pictures/02-card_found_2fa.png" width="260" alt="Card detected: unlock a two-factor vault"><br>Card detected: two-factor vault,<br>any two methods</td>
   </tr>
   <tr>
-    <td align="center"><img src="pictures/10-auth-fido2.png" width="260" alt="Security-Key berühren"><br>Entsperren mit Passwort + FIDO2-Key:<br>„Berühren Sie Ihren Security-Key“</td>
-    <td align="center"><img src="pictures/20-vault-multiple_entrys.png" width="260" alt="Entsperrter Tresor mit Einträgen"><br>Entsperrt: BIP39-Seed, SSH-Key und Passwort,<br>unten der belegte Platz auf der Karte</td>
+    <td align="center"><img src="pictures/10-auth-fido2.png" width="260" alt="Touch the security key"><br>Unlocking with password + FIDO2 key:<br>"Touch your security key"</td>
+    <td align="center"><img src="pictures/20-vault-multiple_entrys.png" width="260" alt="Unlocked vault with entries"><br>Unlocked: BIP39 seed, SSH key and password</td>
   </tr>
 </table>
 
-**Demo-Video** (52 s): Karte auflegen, mit Passwort und Security-Key
-entsperren, Einträge, Menü und Tresor-Einstellungen. Oben steht die ganze Zeit
-die rote Warnung – der Bildschirm wird ja gerade aufgenommen
-(„Schutz vor Mitschauen“).
+The screenshots and the video show the German version of the app.
+
+**Demo video** (52 s): place the card, unlock with password and security key,
+entries, menu and vault settings. The red warning stays at the top the whole
+time – the screen is being recorded, after all ("Protection against
+onlookers").
 
 <video src="pictures/demo.webm" poster="pictures/demo-poster.png" controls width="432">
-  <a href="pictures/demo.webm"><img src="pictures/demo-poster.png" width="432" alt="Demo-Video: DESFireVault entsperren und benutzen (Klick öffnet das Video)"></a>
+  <a href="pictures/demo.webm"><img src="pictures/demo-poster.png" width="432" alt="Demo video: unlocking and using DESFireVault (click opens the video)"></a>
 </video>
 
 ```sh
-desfirevault-gui            # bzw. ./target/release/desfirevault-gui
-desfirevault-gui /dev/ttyACM1   # anderer Proxmark3-Port
-desfirevault-gui --tray     # nur als Tray-Symbol starten
+desfirevault-gui            # or ./target/release/desfirevault-gui
+desfirevault-gui /dev/ttyACM1   # another Proxmark3 port
+desfirevault-gui --tray     # start as a tray icon only
 ```
 
-**Beim Anmelden starten:** Menü → „Bei der Anmeldung starten, im Tray“. Das
-legt `~/.config/autostart/org.desfirevault.DESFireVault.desktop` an (in den
-Plasma-Systemeinstellungen unter Autostart sichtbar), das die App mit
-`--tray` startet: nur das Tray-Symbol, kein Fenster. Solange die Option an
-ist, versteckt das Schließen des Fensters die App im Tray, statt sie zu
-beenden; „Beenden“ steht im Tray-Menü. Ein offener Tresor bleibt dabei offen
-und sperrt wie sonst (Inaktivität, Bildschirmsperre, Sperren im Tray-Menü).
+**Start at login:** menu → "Start at login, in the tray". This creates
+`~/.config/autostart/org.desfirevault.DESFireVault.desktop` (visible in the
+Plasma system settings under Autostart), which starts the app with `--tray`:
+only the tray icon, no window. While the option is on, closing the window
+hides the app in the tray instead of quitting it; "Quit" is in the tray menu.
+An open vault stays open and locks as usual (inactivity, screen lock, lock in
+the tray menu).
 
-Karte auflegen: Die App erkennt sie, bietet bei einer leeren Karte das
-Einrichten an (Passwort, Security-Key, Recovery-Key, optional Zwei-Faktor)
-und sonst das Entsperren. Einträge hinzufügen mit Typwahl,
-BIP39-Wortvorschlägen, Prüfung und Kontrollfragen. Ein offener Tresor bleibt
-offen, wenn die Karte kurz weg ist; Lesen und Schreiben warten auf sie.
-Gesperrt wird von Hand, nach 5 Minuten Inaktivität (nicht, solange SSH-Keys
-im Agent sind und die Karte aufliegt), bei gesperrtem Bildschirm und wenn
-eine andere Karte aufgelegt wird.
+Place a card: the app detects it and offers to set up an empty card
+(password, security key, recovery key, optionally two-factor), otherwise to
+unlock it. Add entries with a choice of type, BIP39 word suggestions, checks
+and verification questions. An open vault stays open when the card is gone
+for a moment; reading and writing wait for it. The vault locks by hand, after
+5 minutes of inactivity (not while SSH keys are in the agent and the card is
+on the reader), when the screen is locked and when another card is placed.
 
-**Tray-Symbol** – das Schild zeigt den Tresor, das Abzeichen den Rest; der
-Tooltip sagt es in Worten (dazu SSH-Keys im Agent, Netzwerk aus, Warnungen):
+**Tray icon** – the shield shows the vault, the badge the rest; the tooltip
+says it in words (plus SSH keys in the agent, network off, warnings):
 
-| Symbol | Bedeutung |
+| Icon | Meaning |
 |---|---|
-| graues Schild, rotes ✕ | kein Leser angeschlossen |
-| graues Schild | Leser bereit, keine Karte |
-| graues Schild, blaues + | leere Karte – Tresor einrichten |
-| graues Schild, rotes ! | keine DESFire-Karte oder unfertige Einrichtung |
-| grünes Schild, geschlossenes Schloss | Tresor gesperrt, Karte liegt auf |
-| oranges Schild, offenes Schloss | Tresor entsperrt |
-| … mit grauem – | entsperrt, Karte gerade nicht auf dem Leser |
-| … mit rotem ! | entsperrt, aber Warnung (Mitschauen, wieder online, SSH-Agent-Problem) |
+| grey shield, red ✕ | no reader connected |
+| grey shield | reader ready, no card |
+| grey shield, blue + | empty card – set up a vault |
+| grey shield, red ! | not a DESFire card, or setup not finished |
+| green shield, closed lock | vault locked, card on the reader |
+| orange shield, open lock | vault unlocked |
+| … with grey – | unlocked, card not on the reader right now |
+| … with red ! | unlocked, but a warning (onlookers, back online, SSH agent problem) |
+| blue shield with key | SSH agent mode (see below) |
 
-Ist das Fenster nicht im Vordergrund, meldet die App per KDE-Benachrichtigung:
-Leser getrennt/angeschlossen, Karte aufgelegt (Klick öffnet das Fenster zum
-Entsperren), automatisch gesperrt, Netzwerk wieder da, SSH-Keys in den bzw.
-aus dem Agent, möglicher Zuschauer. Im Tray-Menü: Zeigen, Sperren, Beenden.
+When the window is not in front, the app reports through KDE notifications:
+reader disconnected/connected, card placed (a click opens the window to
+unlock), locked automatically, network back, SSH keys into or out of the
+agent, possible onlooker. Tray menu: Show, Lock, Quit.
 
-Menü links:
-- **Tresor-Einstellungen:** Entsperrmethoden ansehen, benennen und entfernen,
-  „Welcher Key ist das?“, Passwort ändern, Recovery-Key und weitere
-  Security-Keys hinzufügen, Zwei-Faktor ein/aus (mit zwei Methoden bestätigt,
-  alle Methoden bleiben), PIN eines Security-Keys nachträglich an/aus,
-  auf eine zweite Karte kopieren, Backup in eine Datei, Netzwerk trennen
-  solange offen, Tresor löschen. Eine leere Karte lässt sich auch aus einer
-  Backup-Datei einrichten.
-  SSH-Keys kommen per Schalter in der Eintragsliste in den SSH-Agent.
-- **Karteninformation:** Generation, Funktionen, Speicher, Echtheit (NXP).
-- **Karteneinstellungen:** PICC-Opt-ins mit Erklärung (Masterkey – zufällig,
-  eigener Hex-Wert oder aus einem Passwort abgeleitet –, Verzeichnis, freie
-  Anwendungen, zufällige UID, Formatieren). Wie aus dem Passwort der
-  Schlüssel wird, steht für andere Werkzeuge in DESIGN.md.
-- **Bei der Anmeldung starten, im Tray** (s. unten).
-- **Über DESFireVault:** Version, Lizenz, Kontakt, Links zu Quellcode und
-  Dokumentation.
+Menu on the left:
+- **Vault settings:** view, name and remove unlock methods, "Which key is
+  this?", change the password, add a recovery key and more security keys,
+  two-factor on/off (confirmed with two methods, all methods stay), turn the
+  PIN of a security key on/off later, copy to a second card, backup to a
+  file, disconnect the network while open, delete the vault. An empty card
+  can also be set up from a backup file. SSH keys go into the SSH agent with
+  a button in the entry list.
+- **Card information:** generation, features (with explanations), memory,
+  authenticity (NXP).
+- **Card settings:** PICC opt-ins with explanations (master key – derived
+  from a password, random, or your own hex value –, directory, free
+  applications, random UID, format). How the key is derived from the
+  password is documented in DESIGN.md for other tools.
+- **Start at login, in the tray** (see above).
+- **About DESFireVault:** version, licence, contact, links to the source code
+  and documentation.
 
-Unten im Fenster zeigt eine Leiste Kartentyp, UID und freien Speicher.
-Einträge lassen sich umbenennen (Stift); vor dem Anzeigen eines BIP39-Seeds
-fragt die App ausdrücklich nach.
+A bar at the bottom of the window shows card type, UID and free memory.
+Entries can be renamed (pencil); before showing a BIP39 seed the app asks
+explicitly. On EV1 and other non-EV3 cards a short orange banner points to
+the card information, which explains what the card lacks.
 
-Die App ist englisch und deutsch; sie folgt der Systemsprache
-(`LANGUAGE=de desfirevault-gui` zum Ausprobieren).
+The app is in English and German; it follows the system language
+(`LANGUAGE=de desfirevault-gui` to try it).
 
-### Schutz vor Mitschauen
+### Protection against onlookers
 
-Bevor ein Geheimnis auf dem Bildschirm erscheint, prüft DESFireVault alle
-2 Sekunden, ob jemand mitschauen oder mitlesen könnte:
+Before a secret appears on the screen, DESFireVault checks every 2 seconds
+whether someone could be watching or reading along:
 
-| Warnung | Erkannt wird |
+| Warning | Detected |
 |---|---|
-| **Rot** – jetzt keine Geheimnisse zeigen oder tippen | Der Bildschirm wird geteilt oder aufgenommen (Videocall-Freigabe, Streaming, Aufnahme – mit Namen der App); Fernwartung läuft (KDE-Desktopfreigabe/krfb, KDE-RDP, x11vnc, AnyDesk, TeamViewer, RustDesk, Sunshine …); X11-Sitzung, in der jedes Programm Bildschirm und Tastatur unbemerkt mitlesen kann; die App selbst läuft als X11-Programm; der Benutzer ist in der Gruppe `input` (jedes Programm kann die Tastatur direkt lesen); eine Bibliothek wird per `LD_PRELOAD` eingeschleust |
-| **Gelb** – Vorsicht | Ein Aufnahmeprogramm läuft (OBS, SimpleScreenRecorder, Kooha …); die Kamera ist in Benutzung; ein anderes Programm liest Eingabegeräte direkt (möglicher Keylogger) |
-| Info | Mikrofon in Benutzung, Videocall-App offen |
+| **Red** – do not show or type secrets now | The screen is shared or recorded (video call sharing, streaming, recording – with the app's name); remote access is running (KDE desktop sharing/krfb, KDE RDP, x11vnc, AnyDesk, TeamViewer, RustDesk, Sunshine …); an X11 session, in which any program can read screen and keyboard unnoticed; the app itself runs as an X11 program; the user is in the `input` group (any program can read the keyboard directly); a library is injected with `LD_PRELOAD` |
+| **Yellow** – caution | A recording program is running (OBS, SimpleScreenRecorder, Kooha …); the camera is in use; another program reads input devices directly (possible keylogger) |
+| Info | Microphone in use, video call app open |
 
-Bei Rot oder Gelb steht oben ein Banner, „Anzeigen“ fragt vorher nach
-(„Trotzdem anzeigen“), und ein angezeigtes Geheimnis verschwindet sofort,
-wenn eine Freigabe beginnt. In der CLI warnt `desfirevault show` ebenso und
-verlangt die Eingabe `SHOW`.
+On red or yellow a banner shows at the top, "Show" asks first ("Show
+anyway"), and a secret on screen disappears at once when sharing starts. In
+the CLI `desfirevault show` warns the same way and asks you to type `SHOW`.
 
-**Grenzen – die App zeigt deshalb nie „sicher“ an, nur Warnungen:**
+**Limits – this is why the app never says "safe", it only warns:**
 
-- Sie sieht nur, was ein normaler Benutzerprozess sehen kann. **Schadsoftware
-  mit Root-Rechten, Kernel-Keylogger** oder manipulierte Systemprogramme
-  bleiben unsichtbar.
-- **Hardware** sieht sie nicht: HDMI-Grabber, KVM-Switches, Hardware-Keylogger
-  im Tastaturkabel, eine **Kamera oder ein Handy, das den Bildschirm abfilmt**,
-  oder jemand, der über die Schulter schaut.
-- Aufnahmeprogramme und Fernwartung erkennt sie am **Programmnamen**; ein
-  umbenanntes Programm fällt nur auf, wenn es den Bildschirm über PipeWire
-  abgreift (unter Wayland der einzige Weg ohne Root) oder Eingabegeräte
-  öffnet.
-- Eine **laufende Videocall-App** heißt noch nicht, dass der Bildschirm geteilt
-  wird – deshalb nur ein Hinweis. Umgekehrt erscheint die Warnung erst, wenn
-  die Freigabe aktiv ist, nicht schon beim Auswählen des Fensters.
-- **Unter X11** kann jedes Programm Bildschirm und Tastatur lesen, ohne dass
-  es sich erkennen ließe; dort warnt die App dauerhaft. Wirksam ist die
-  Erkennung in einer **Plasma-Wayland-Sitzung**.
-- Geprüft wird alle 2 Sekunden: Eine Aufnahme, die genau in diesem Moment
-  beginnt, kann einen Bruchteil davon sehen, bevor das Geheimnis verschwindet.
-- Gegen Mitschauen hilft am besten, Geheimnisse nur kurz anzuzeigen (die App
-  blendet sie nach 30 s aus) und sie nach Möglichkeit gar nicht anzuzeigen,
-  sondern direkt zu verwenden.
+- It sees only what a normal user process can see. **Malware with root
+  rights, kernel keyloggers** or manipulated system programs stay invisible.
+- It does not see **hardware**: HDMI grabbers, KVM switches, hardware
+  keyloggers in the keyboard cable, a **camera or phone filming the screen**,
+  or someone looking over your shoulder.
+- It recognises recording programs and remote access by their **program
+  name**; a renamed program only stands out if it grabs the screen through
+  PipeWire (the only way without root under Wayland) or opens input devices.
+- A **running video call app** does not mean the screen is shared – hence
+  only a notice. Conversely, the warning appears only once sharing is active,
+  not while the window is being chosen.
+- **Under X11** any program can read screen and keyboard without being
+  detectable; there the app warns permanently. Detection works in a
+  **Plasma Wayland session**.
+- The check runs every 2 seconds: a recording that starts at exactly that
+  moment can see a fraction of a second before the secret disappears.
+- The best protection against onlookers is to show secrets only briefly (the
+  app hides them after 30 s) and, where possible, not to show them at all but
+  to use them directly.
 
-### Netzwerk trennen, solange der Tresor offen ist
+### Disconnecting the network while the vault is open
 
-Pro Tresor einschaltbar (Tresor-Einstellungen → „Netzwerk trennen, solange
-dieser Tresor offen ist“, CLI: `desfirevault offline on`). Die Option steht
-verschlüsselt im Tresor auf der Karte und gilt damit an jedem Computer.
+Can be switched on per vault (Vault settings → "Disconnect the network while
+this vault is open", CLI: `desfirevault offline on`). The option is stored
+encrypted in the vault on the card, so it applies on every computer.
 
-- Nach dem Entsperren wird **noch nichts angezeigt**. Ein Fenster erklärt,
-  dass das Netzwerk getrennt wird; erst mit „Weiter – Netzwerk trennen“
-  schaltet die App das Netzwerk in NetworkManager aus (wie „Netzwerk
-  aktivieren“ im Netzwerk-Applet: WLAN, Ethernet, VPN, Mobilfunk) und prüft,
-  dass keine Route ins Internet übrig ist. „Tresor sperren“ bricht ab.
-- Beim **Sperren** (von Hand, nach Inaktivität, bei gesperrtem Bildschirm,
-  beim Beenden) geht das Netzwerk wieder an – aber nur, wenn die App es
-  ausgeschaltet hat. War es schon aus, bleibt es aus.
-- Ist der Computer trotzdem wieder online (von Hand eingeschaltet, oder über
-  eine Verbindung, die NetworkManager nicht verwaltet), warnt die App oben
-  mit „Jetzt sperren“.
-- Lässt sich das Netzwerk nicht trennen, sagt das Fenster warum und bietet
-  „Tresor sperren“ oder bewusst „Trotzdem öffnen“.
-- In der CLI trennt `desfirevault show` das Netzwerk nur, solange das
-  Geheimnis angezeigt wird (Enter bringt es zurück).
+- After unlocking, **nothing is shown yet**. A window explains that the
+  network will be disconnected; only "Continue – disconnect network" makes
+  the app switch networking off in NetworkManager (like "Enable networking"
+  in the network applet: Wi-Fi, Ethernet, VPN, mobile) and check that no
+  route to the internet is left. "Lock vault" cancels.
+- On **locking** (by hand, after inactivity, on screen lock, on quitting)
+  the network comes back on – but only if the app switched it off. If it was
+  off already, it stays off.
+- If the computer is online again anyway (switched on by hand, or through a
+  connection NetworkManager does not manage), the app warns at the top with
+  "Lock now".
+- If the network cannot be disconnected, the window says why and offers
+  "Lock vault" or, deliberately, "Open anyway".
+- In the CLI, `desfirevault show` disconnects the network only while the
+  secret is shown (Enter brings it back).
 
-NetworkManager merkt sich den Schalter über Neustarts hinweg. Damit ein
-Absturz den Computer nicht offline lässt, merkt sich die App in
-`~/.local/state/desfirevault/network-off`, dass sie das Netzwerk
-ausgeschaltet hat; beim nächsten Start (App oder CLI) schaltet sie es dann
-wieder ein, ebenso beim Abmelden (SIGTERM) und bei Strg-C. Notfalls:
-`nmcli networking on`.
+NetworkManager remembers the switch across reboots. So that a crash does not
+leave the computer offline, the app notes in
+`~/.local/state/desfirevault/network-off` that it switched the network off;
+on the next start (app or CLI) it switches it on again, as it does on logout
+(SIGTERM) and on Ctrl-C. If all else fails: `nmcli networking on`.
 
-**Grenzen:** Verbindungen, die NetworkManager nicht verwaltet (manche VPNs,
-Container-Netze), trennt die App nicht – sie nennt sie aber, wenn sie noch ins
-Internet führen. Bluetooth bleibt an. Schadsoftware, die ein Geheimnis
-mitliest, kann es senden, sobald das Netzwerk wieder da ist; die Trennung
-verhindert nur, dass es währenddessen abfließt.
+**Limits:** connections NetworkManager does not manage (some VPNs, container
+networks) are not disconnected – but the app names them if they still lead to
+the internet. Bluetooth stays on. Malware that reads a secret can send it as
+soon as the network is back; the disconnect only prevents it from leaking
+in the meantime.
 
-### SSH-Keys im SSH-Agent
+### SSH keys in the SSH agent
 
-Ein SSH-Key kommt **nur** in den laufenden SSH-Agent (`SSH_AUTH_SOCK`,
-unter Fedora/KDE der systemd-`ssh-agent`), wenn Sie ihn im entsperrten
-Tresor beim Eintrag starten: Button „In den SSH-Agent laden“. `ssh`, `git`
-und alle anderen Programme können ihn dann benutzen.
+An SSH key goes into the running SSH agent (`SSH_AUTH_SOCK`, on Fedora/KDE
+the systemd `ssh-agent`) **only** when you start it at the entry in the
+unlocked vault: button "Load into the SSH agent". `ssh`, `git` and all other
+programs can then use it.
 
-- **Agent-Modus:** Ab diesem Moment ist der Tresor **zum Lesen gesperrt**.
-  Statt der Einträge zeigt die App die Seite „SSH-Agent“ mit den Namen der
-  SSH-Einträge – weitere Keys lassen sich dort hinzunehmen oder
-  herausnehmen, aber kein Geheimnis anzeigen, hinzufügen oder ändern; Tresor-
-  und Karteneinstellungen sind gesperrt. Das Tray-Symbol wird zum blauen
-  Schild mit Schlüssel.
-- **„SSH-Agent beenden“** nimmt alle Keys heraus und sperrt den Tresor; zum
-  Lesen muss er neu entsperrt werden.
-- **Karte weg** (etwa 10 s nicht erkannt, 5 Abfragen in Folge) → Keys raus aus
-  dem Agent, die Leseschranke bleibt; Karte wieder da → Keys wieder rein.
-  **Sperren** (von Hand, Bildschirmsperre, andere Karte, Beenden) → Keys raus.
-- Im Agent-Modus sperrt die App nicht nach 5 Minuten Inaktivität, solange die
-  Karte aufliegt – die Karte auf dem Leser ist die Anwesenheit. Die
-  Bildschirmsperre sperrt weiterhin.
-- Keys mit Passphrase fragt `ksshaskpass` beim Laden ab (bei jedem Laden,
-  also auch, wenn die Karte zurückkommt). Abbrechen lässt den Key draußen, bis
-  die Karte neu aufgelegt wird.
-- Der Key geht über stdin an `ssh-add`, nie über eine Datei. Als
-  Sicherheitsnetz vergisst der Agent ihn nach 8 Stunden selbst (die App legt
-  ihn vorher neu hinein). Nach einem Absturz, beim Abmelden oder bei Strg-C
-  nimmt die App ihre Keys heraus (Merkliste in
-  `~/.local/state/desfirevault/agent-keys`).
-- **gpg-agent** als SSH-Agent wird abgelehnt: Er speichert hinzugefügte Keys
-  dauerhaft unter `~/.gnupg`.
+- **Agent mode:** from that moment the vault is **locked for reading**.
+  Instead of the entries the app shows the "SSH agent" page with the names of
+  the SSH entries – more keys can be added or taken out there, but no secret
+  can be shown, added or changed; vault and card settings are locked. The
+  tray icon becomes the blue shield with a key.
+- **"End SSH agent"** takes all keys out and locks the vault; it has to be
+  unlocked again for reading.
+- **Card gone** (not detected for about 10 s, 5 polls in a row) → keys out of
+  the agent, the read lock stays; card back → keys back in. **Locking** (by
+  hand, screen lock, another card, quitting) → keys out.
+- In agent mode the app does not lock after 5 minutes of inactivity while the
+  card is on the reader – the card on the reader is the presence. The screen
+  lock still locks.
+- For keys with a passphrase `ksshaskpass` asks when loading (every time,
+  including when the card comes back). Cancelling keeps the key out until
+  the card is placed again.
+- The key goes to `ssh-add` over stdin, never through a file. As a safety
+  net the agent forgets it by itself after 8 hours (the app puts it back in
+  before that). After a crash, on logout or on Ctrl-C the app takes its keys
+  out (list in `~/.local/state/desfirevault/agent-keys`).
+- **gpg-agent** as SSH agent is refused: it stores added keys permanently
+  under `~/.gnupg`.
 
-**Grenzen:** Solange ein Key im Agent ist, kann jedes Programm dieses Benutzers
-damit signieren (so funktioniert jeder SSH-Agent), aber den Key nicht
-auslesen. Eine Bestätigung pro Benutzung (`ssh-add -c`) gibt es noch nicht.
+**Limits:** while a key is in the agent, every program of this user can sign
+with it (that is how every SSH agent works), but cannot read the key. There
+is no confirmation per use (`ssh-add -c`) yet.
 
-## Speicherbedarf auf der Karte
+## Memory usage on the card
 
-Gemessen mit `cargo run -p vault --example sizes` (der echte Code gegen eine
-Software-Karte; der Wert „160 B frei nach dem Anlegen“ stimmt mit einer
-echten EV3 8K überein).
+Measured with `cargo run -p vault --example sizes` (the real code against a
+software card; the value "160 B free after creation" matches a real EV3 8K).
 
-**Die Anwendung** belegt beim Anlegen fast den ganzen freien Speicher, damit
-später nichts mehr wachsen muss: eine Header-Datei mit 768 B und eine
-Body-Datei, beide als Backup-Dateien (die Karte hält jede doppelt, für
-abrissfeste Schreibvorgänge), dazu rund 128 B für die Anwendung und 128 B
-Reserve.
+**The application** takes almost all free memory when it is created, so that
+nothing has to grow later: a header file of 768 B and a body file, both as
+backup files (the card keeps each of them twice, for tear-proof writes), plus
+about 128 B for the application and 128 B reserve.
 
-| Karte (freier Speicher) | Body (Platz für Einträge) |
+| Card (free memory) | Body (room for entries) |
 |---|---|
 | 8 KiB (8192 B) | 3168 B |
 | 4 KiB (4096 B) | 1120 B |
-| 2 KiB (2048 B) | zu klein für einen Tresor |
+| 2 KiB (2048 B) | too small for a vault |
 
-**Im Body** (verschlüsselt) belegen:
+**In the body** (encrypted):
 
-| Was | Bytes |
+| What | Bytes |
 |---|---|
-| Grundbedarf (Länge, Nonce, Tag, Kopf, Zähler) | 51 |
-| je Entsperrmethode (Schlüssel für Zwei-Faktor-Umschalten) | 64 |
-| Name einer Entsperrmethode | 33 + Länge des Namens |
-| je Eintrag Verwaltung | 16 + Länge der Bezeichnung |
-| BIP39-Seed 12 / 24 Wörter | 16 / 32 (als Entropie gespeichert) |
-| BIP39-Passphrase, Passwort, Notiz | Länge in UTF-8 |
-| SSH-Key Ed25519 / ECDSA P-256 | ≈ 400 / ≈ 505 (mit Passphrase ≈ 445 / ≈ 560) |
-| SSH-Key RSA 2048 / 3072 / 4096 | ≈ 1810 / ≈ 2590 / ≈ 3370 |
-| Optionen (Netzwerk aus) | 1 |
+| Base (length, nonce, tag, header, counter) | 51 |
+| per unlock method (key for switching two-factor) | 64 |
+| name of an unlock method | 33 + length of the name |
+| per entry, bookkeeping | 16 + length of the label |
+| BIP39 seed 12 / 24 words | 16 / 32 (stored as entropy) |
+| BIP39 passphrase, password, note | length in UTF-8 |
+| SSH key Ed25519 / ECDSA P-256 | ≈ 400 / ≈ 505 (with passphrase ≈ 445 / ≈ 560) |
+| SSH key RSA 2048 / 3072 / 4096 | ≈ 1810 / ≈ 2590 / ≈ 3370 |
+| options (network off) | 1 |
 
-Beispiele (gemessen, inklusive Verwaltung): BIP39-Seed mit 12 Wörtern und
-Bezeichnung „Ledger“ 38 B, mit 24 Wörtern 54 B; Passwort mit 16 Zeichen 36 B;
-Ed25519-Key 421 B; RSA-2048-Key 1833 B.
+Examples (measured, including bookkeeping): BIP39 seed with 12 words and the
+label "Ledger" 38 B, with 24 words 54 B; password with 16 characters 36 B;
+Ed25519 key 421 B; RSA 2048 key 1833 B.
 
-**Was passt auf eine 8-KiB-Karte** mit Passwort und Recovery-Key (≈ 2990 B
-für Einträge)? Rund 55 BIP39-Seeds mit 24 Wörtern (oder 78 mit 12 Wörtern),
-oder 7 Ed25519-Keys, oder ein RSA-2048-Key und 20 Seeds mit 24 Wörtern. Ein RSA-4096-Key (≈ 3390 B) passt nicht;
-dafür Ed25519 nehmen. Die App zeigt unter der Eintragsliste, wie viel belegt
-ist.
+**What fits on an 8 KiB card** with password and recovery key (≈ 2990 B for
+entries)? About 55 BIP39 seeds with 24 words (or 78 with 12 words), or 7
+Ed25519 keys, or one RSA 2048 key and 20 seeds with 24 words. An RSA 4096 key
+(≈ 3390 B) does not fit; use Ed25519 instead. The bar at the bottom of the
+app shows how much is free.
 
-**Im Header** (768 B, öffentlich lesbar): Grundbedarf 24 B, Passwort 103 B,
-Recovery-Key 91 B, FIDO2-Key 109 B + Länge seiner Credential-ID. Damit
-passen Passwort, Recovery-Key und mehrere Security-Keys.
+**In the header** (768 B, readable by anyone): base 24 B, password 103 B,
+recovery key 91 B, FIDO2 key 109 B + length of its credential ID. Password,
+recovery key and several security keys fit.
 
-## Tresor benutzen (CLI)
+## Using a vault (CLI)
 
 ```sh
-desfirevault init --recovery-key             # Passwort + Recovery-Key
-desfirevault init --fido2 --recovery-key     # FIDO2-Key (USB) + Recovery-Key
-desfirevault init --fido2 --password         # Key oder Passwort
+desfirevault init --recovery-key             # password + recovery key
+desfirevault init --fido2 --recovery-key     # FIDO2 key (USB) + recovery key
+desfirevault init --fido2 --password         # key or password
 desfirevault init --fido2 --password --recovery-key --two-factor
-                                             # 2FA: zwei beliebige davon nötig
-desfirevault two-factor on                   # 2FA später ein- (oder aus-)schalten
-desfirevault add-fido2 --name "YubiKey blau" # Ersatz-Key hinzufügen
-desfirevault add --kind bip39 --label "Test" # Eintrag hinzufügen
+                                             # 2FA: any two of them needed
+desfirevault two-factor on                   # switch 2FA on (or off) later
+desfirevault add-fido2 --name "YubiKey blue" # add a spare key
+desfirevault add --kind bip39 --label "Test" # add an entry
 desfirevault list
 desfirevault show <id>
-desfirevault offline on                      # Netzwerk aus, solange ein Geheimnis angezeigt wird
-desfirevault rename 3 "Ledger cold"          # Eintrag umbenennen
-desfirevault backup ~/tresor.dfvbak          # Backup-Datei (verschlüsselt wie die Karte)
-desfirevault restore ~/tresor.dfvbak         # Backup auf eine leere Karte übertragen
+desfirevault offline on                      # network off while a secret is shown
+desfirevault rename 3 "Ledger cold"          # rename an entry
+desfirevault backup ~/vault.dfvbak           # backup file (encrypted like the card)
+desfirevault restore ~/vault.dfvbak          # write a backup to an empty card
 ```
 
-Geheimnisse, Passwörter und PINs werden immer verdeckt abgefragt, nie als
-Argument. Steckt ein registrierter Security-Key, wird er zum Entsperren
-benutzt, sonst das Passwort. `--fido2-pin` verlangt zusätzlich bei jedem
-Entsperren die PIN des Keys (Opt-in). `desfirevault fido-info` zeigt, was ein
-Key kann (nur lesend).
+Secrets, passwords and PINs are always asked for hidden, never as arguments.
+If a registered security key is plugged in, it is used to unlock, otherwise
+the password. `--fido2-pin` additionally asks for the key's PIN on every
+unlock (opt-in). `desfirevault fido-info` shows what a key can do
+(read-only).
 
-## Entwicklung: Hardware-Selbsttest
+## Development: hardware self-test
 
 ```sh
 ./target/release/desfirevault dev-selftest --i-understand-this-writes-to-the-card
 ```
 
-Legt auf der aufgelegten Karte eine temporäre Testanwendung (`F0DF7E`) an und
-prüft AES-Authentifizierung, Schlüsselwechsel, Zugriffsrechte und verschlüsselte
-Backup-Dateien, dann wird die Anwendung wieder gelöscht. Der PICC-Masterkey
-wird nicht angefasst. Jeder Lauf belegt etwa 290 Byte Kartenspeicher, die erst
-ein `FormatPICC` wieder freigibt, also nur auf Testkarten verwenden. Bricht ein
-Lauf ab, löscht `--cleanup <Key 0>` die übrig gebliebene Testanwendung (Key 0
-wird während des Laufs ausgegeben).
+Creates a temporary test application (`F0DF7E`) on the card on the reader and
+checks AES authentication, key change, access rights and encrypted backup
+files; then the application is deleted again. The PICC master key is not
+touched. Each run uses about 290 bytes of card memory, which only a
+`FormatPICC` frees again, so use it on test cards only. If a run is
+interrupted, `--cleanup <key 0>` deletes the leftover test application (key 0
+is printed during the run).
 
-`dev-vault-selftest --i-understand-this-writes-to-the-card` testet den ganzen
-Tresor-Ablauf in einer Test-AID (`F0DF57`–`F0DF5F`) und räumt bei Fehlern auf.
+`dev-vault-selftest --i-understand-this-writes-to-the-card` tests the whole
+vault workflow in a test AID (`F0DF57`–`F0DF5F`) and cleans up on errors.
 
-Beide Tests schreiben **nur auf Karten, deren UID in `dev-cards.local`**
-(Repo-Wurzel, nicht im Git) steht, eine UID pro Zeile. So können sie nie
-versehentlich ein Implantat oder eine Karte mit echten Daten verändern.
+Both tests write **only to cards whose UID is in `dev-cards.local`** (repo
+root, not in Git), one UID per line. That way they can never change an
+implant or a card with real data by accident.
 
 ## CI/CD
 
-`.gitea/workflows/pipeline.yml`: Tests auf aarch64 plus `cargo deny`
-(Sicherheitsmeldungen, Lizenzen) → signiertes RPM → Release. x86_64 läuft nur
-auf Anfrage mit (Variable `BUILD_X86`, `[x86]` in der Commit-Nachricht oder
-Häkchen „x86“ bei „Run workflow“) und kommt dann mit ins Release. Pushes
-bauen und testen nur; ein Release entsteht ausschließlich durch einen Tag
-`v<version>` (passend zu `Cargo.toml`) und nur, wenn alle Tests grün sind
-(Details in DESIGN.md).
+`.gitea/workflows/pipeline.yml`: tests on aarch64 plus `cargo deny`
+(security advisories, licences) → signed RPM → release. x86_64 runs only on
+request (variable `BUILD_X86`, `[x86]` in the commit message or the "x86" box
+under "Run workflow") and then goes into the release as well. Pushes only
+build and test; a release is made only from a tag `v<version>` (matching
+`Cargo.toml`) and only when all tests are green (details in DESIGN.md).
 
-Jede Version braucht einen Abschnitt in [CHANGELOG.md](CHANGELOG.md)
-(`## <Version> – <Datum>`); fehlt er, bricht die Pipeline beim Tag ab. Der
-Abschnitt steht dann im Gitea- und im GitHub-Release
+Every version needs a section in [CHANGELOG.md](CHANGELOG.md)
+(`## <version> – <date>`); without it the pipeline stops at the tag. The
+section then appears in the Gitea and the GitHub release
 (`packaging/changelog.sh`).
 
-Kopie auf GitHub (privat, `robrec/DESFireVault`): Jedes Release `X.Y.0`
-kopiert die Pipeline nach dem Release dorthin – als **ein Commit pro Release
-ohne Entwicklungshistorie**, mit Tag und GitHub-Release samt signierten RPMs.
-Andere Versionen auf Wunsch: beim Start der Pipeline („Run workflow“) das
-Häkchen „github“ setzen, oder für ein schon erschienenes Release den Workflow
-„GitHub copy“ mit dem Tag starten. Secrets: `GH_DEPLOY_KEY` (Deploy-Key mit
-Schreibrecht; reicht für Stand und Tag), optional `GH_PUSH_TOKEN`
-(Fine-grained Token, „Contents: Read and write“, nur dieses Repo) für das
-GitHub-Release mit den RPMs – ohne ihn wird das Release übersprungen und
-kann später mit „GitHub copy“ nachgeholt werden. Das GitHub-Repo muss beim
-ersten Mal leer sein.
+Copy on GitHub (`robrec/DESFireVault`): every release `X.Y.0` is copied
+there by the pipeline after the release – as **one commit per release without
+the development history**, with tag and GitHub release including the signed
+RPMs. Other versions on request: tick "github" when starting the pipeline
+("Run workflow"), or start the "GitHub copy" workflow with the tag for a
+release that is already out. Secrets: `GH_DEPLOY_KEY` (deploy key with write
+access; enough for the code and the tag), optionally `GH_PUSH_TOKEN`
+(fine-grained token, "Contents: Read and write", this repo only) for the
+GitHub release with the RPMs – without it the release is skipped and can be
+made later with "GitHub copy". The GitHub repo has to be empty the first
+time.
 
-## Aufbau
+## Layout
 
 ```
-crates/desfire   DESFire-Protokoll über einen abstrakten Transport (Trait)
-crates/pm3       Proxmark3-USB-Treiber (NG-Frames, kein pm3-Client nötig)
-crates/fido2     FIDO2/CTAP2-Client (hmac-secret), USB und NFC
-crates/vault     Tresor: Format, Schlüsselplätze, Einträge, gehärteter Speicher
-crates/observers Warnung vor Mitschauen: Bildschirmfreigabe, Aufnahme, Fernwartung, Keylogger
-crates/netguard  Netzwerk aus (NetworkManager), solange ein Tresor offen ist, und zuverlässig wieder an
-crates/sshagent  SSH-Keys aus dem Tresor in den SSH-Agent, solange Tresor offen und Karte da
-crates/cli       Kommandozeile `desfirevault`
-crates/gui       KDE-App `desfirevault-gui` (Kirigami über cxx-qt), deutscher Katalog in i18n/
-packaging/       RPM-Spec, Signierung, CI-Hilfsskript, udev-Regel, .desktop
-pictures/        Screenshots für diese README
-scripts/         firmware_updater, format_dev_card
+crates/desfire   DESFire protocol over an abstract transport (trait)
+crates/pm3       Proxmark3 USB driver (NG frames, no pm3 client needed)
+crates/fido2     FIDO2/CTAP2 client (hmac-secret), USB and NFC
+crates/vault     vault: format, key slots, entries, hardened memory
+crates/observers warning about onlookers: screen sharing, recording, remote access, keyloggers
+crates/netguard  network off (NetworkManager) while a vault is open, and reliably back on
+crates/sshagent  SSH keys from the vault into the SSH agent while the vault is open and the card present
+crates/cli       command line `desfirevault`
+crates/gui       KDE app `desfirevault-gui` (Kirigami via cxx-qt), German catalogue in i18n/
+packaging/       RPM spec, signing, CI helper scripts, udev rule, .desktop
+pictures/        screenshots for this README
+scripts/         firmware_updater, format_dev_card, dfv_open.py, make_tray_icons.py
+docs/            CRYPTO.md, SECURITY-FEATURES.md, test vectors
 ```
 
-## Lizenz
+## Contact
 
-GPL-3.0-or-later, siehe [LICENSE](LICENSE).
+- Matrix room: [#desfirevault:hbme.sh](https://matrix.to/#/%23desfirevault:hbme.sh)
+- Problems and ideas: [issues](https://git.63656e63307265.dev/bartzi/DESFireVault/issues)
+
+## Licence
+
+GPL-3.0-or-later, see [LICENSE](LICENSE).

@@ -9,6 +9,9 @@ reader, blue plus = empty card, red "!" = a problem, grey dash = the card
 is away while the vault is open. A blue shield with a key: SSH agent mode
 (the vault is locked for reading while its keys are in the agent).
 
+It also writes the large "place your card" picture of the start page
+(place-card.svg): a card coming down onto a reader.
+
     scripts/make_tray_icons.py
 """
 from pathlib import Path
@@ -72,11 +75,38 @@ def svg(shield, lock, badge):
     return "".join(parts)
 
 
+# The start page while the reader waits for a card: a card (with the
+# contactless symbol) tilted above a reader, an arrow pointing down.
+PLACE_CARD = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+    # reader with its antenna field and a green "ready" LED
+    '<rect x="4" y="43" width="56" height="15" rx="4" fill="#5d6d6e"/>'
+    '<rect x="11" y="46" width="34" height="6" rx="2" fill="#95a5a6"/>'
+    '<circle cx="52" cy="50.5" r="2" fill="#27ae60"/>'
+    # card, tilted, on its way down
+    '<g transform="rotate(-12 26 21)">'
+    '<rect x="8" y="9" width="36" height="23" rx="3" fill="#3daee9" stroke="#1d6fa5" stroke-width="1.5"/>'
+    '<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">'
+    '<path d="M16 16.5 A6 6 0 0 1 16 24.5"/>'
+    '<path d="M20.5 13.5 A10 10 0 0 1 20.5 27.5"/>'
+    '<path d="M25 10.8 A14 14 0 0 1 25 30.2" opacity="0.7"/>'
+    '</g>'
+    '<path d="M31 27 H39" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.8"/>'
+    '</g>'
+    # arrow: put it down
+    '<path d="M53 8 V33 M47 27 L53 33 L59 27" fill="none" stroke="#27ae60" stroke-width="3" '
+    'stroke-linecap="round" stroke-linejoin="round"/>'
+    '</svg>\n'
+)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, (shield, lock, badge) in ICONS.items():
         (OUT / f"{name}.svg").write_text(svg(shield, lock, badge))
         print(OUT / f"{name}.svg")
+    (OUT / "place-card.svg").write_text(PLACE_CARD)
+    print(OUT / "place-card.svg")
 
 
 if __name__ == "__main__":

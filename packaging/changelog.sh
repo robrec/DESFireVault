@@ -10,7 +10,7 @@
 #   CHANGELOG=path/to/CHANGELOG.md packaging/changelog.sh 1.1.2
 #   packaging/changelog.sh --release 1.2.0 1.1.0   # text for a release page
 #
-# --release: for one version only its entries ("### Neu", ...), for several
+# --release: for one version only its entries ("### New", ...), for several
 # each version as "### <version>" with its entries one level deeper.
 
 set -euo pipefail
