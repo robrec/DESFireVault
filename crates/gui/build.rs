@@ -12,7 +12,24 @@ fn main() {
         "qml/InfoPage.qml",
         "qml/CardSettingsPage.qml",
         "qml/VaultSettingsPage.qml",
+        "qml/AgentPage.qml",
+        "qml/AboutPage.qml",
     ]))
+    // Tray icons (scripts/make_tray_icons.py), next to the QML files:
+    // qrc:/qt/qml/org/desfirevault/icons/...
+    .qrc_resources([
+        "icons/tray-noreader.svg",
+        "icons/tray-nocard.svg",
+        "icons/tray-empty.svg",
+        "icons/tray-problem.svg",
+        "icons/tray-locked.svg",
+        "icons/tray-unlocked.svg",
+        "icons/tray-unlocked-away.svg",
+        "icons/tray-unlocked-warn.svg",
+        "icons/tray-agent.svg",
+        "icons/tray-agent-away.svg",
+        "icons/tray-agent-warn.svg",
+    ])
     .qt_module("Gui")
     .qt_module("Quick")
     .qt_module("QuickControls2")

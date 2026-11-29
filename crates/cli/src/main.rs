@@ -121,6 +121,13 @@ enum Cmd {
         #[arg(long)]
         recovery: bool,
     },
+    /// Give an entry a new label.
+    Rename {
+        id: u32,
+        label: String,
+        #[arg(long)]
+        recovery: bool,
+    },
     /// Change the vault password.
     Passwd {
         #[arg(long)]
@@ -132,6 +139,20 @@ enum Cmd {
     TwoFactor {
         /// on or off
         state: String,
+        #[arg(long)]
+        recovery: bool,
+    },
+    /// Write a backup file of the vault (encrypted as on the card; opens
+    /// only with the vault's unlock methods). Never overwrites a file.
+    Backup {
+        file: String,
+        #[arg(long)]
+        recovery: bool,
+    },
+    /// Put a backup file onto an empty card (factory new or wiped).
+    Restore {
+        file: String,
+        /// Open the backup with the recovery key first.
         #[arg(long)]
         recovery: bool,
     },
@@ -163,6 +184,12 @@ enum Cmd {
         /// Only delete a leftover test application, using the given key 0 (hex).
         #[arg(long, value_name = "KEY0_HEX")]
         cleanup: Option<String>,
+    },
+    /// Developer test of cloning on two real cards (asks to swap them).
+    #[command(hide = true)]
+    DevCloneSelftest {
+        #[arg(long)]
+        i_understand_this_writes_to_the_card: bool,
     },
     /// Developer end-to-end vault test on a real card (random test password,
     /// about 1.3 KB card memory). Creates, unlocks, changes and wipes a vault.
@@ -266,6 +293,11 @@ fn main() -> Result<()> {
             recovery,
         } => vaultcmd::add(p, &kind, &label, from_file.as_deref(), recovery),
         Cmd::Remove { id, recovery } => vaultcmd::remove(p, id, recovery),
+        Cmd::Rename {
+            id,
+            label,
+            recovery,
+        } => vaultcmd::rename(p, id, &label, recovery),
         Cmd::Passwd { recovery } => vaultcmd::passwd(p, recovery),
         Cmd::AddRecovery => vaultcmd::add_recovery(p),
         Cmd::TwoFactor { state, recovery } => match state.to_lowercase().as_str() {
@@ -273,6 +305,8 @@ fn main() -> Result<()> {
             "off" => vaultcmd::two_factor(p, false, recovery),
             _ => anyhow::bail!("use: two-factor on|off"),
         },
+        Cmd::Backup { file, recovery } => vaultcmd::backup(p, &file, recovery),
+        Cmd::Restore { file, recovery } => vaultcmd::restore(p, &file, recovery),
         Cmd::Offline { state, recovery } => match state.to_lowercase().as_str() {
             "on" => vaultcmd::set_offline(p, true, recovery),
             "off" => vaultcmd::set_offline(p, false, recovery),
@@ -290,6 +324,16 @@ fn main() -> Result<()> {
                 );
             }
             selftest::run(&cli.port, stages, cleanup.as_deref())
+        }
+        Cmd::DevCloneSelftest {
+            i_understand_this_writes_to_the_card,
+        } => {
+            if !i_understand_this_writes_to_the_card {
+                anyhow::bail!(
+                    "this test writes to two cards; pass --i-understand-this-writes-to-the-card"
+                );
+            }
+            selftest::run_clone(&cli.port)
         }
         Cmd::DevVaultSelftest {
             i_understand_this_writes_to_the_card,

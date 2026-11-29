@@ -633,3 +633,143 @@ pub fn run_vault(port: &str) -> Result<()> {
     }
     result
 }
+
+/// Wait (up to `secs`) until a card other than `not` - or exactly `want` -
+/// is on the reader; returns its UID. The field is off between tries.
+fn wait_for_card(
+    pm3: &mut Proxmark3,
+    not: Option<&[u8]>,
+    want: Option<&[u8]>,
+    secs: u64,
+) -> Result<Vec<u8>> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(c) = pm3.connect() {
+            let ok = match (not, want) {
+                (_, Some(w)) => c.uid == w,
+                (Some(n), None) => c.uid != n,
+                (None, None) => true,
+            };
+            if ok {
+                return Ok(c.uid);
+            }
+        }
+        pm3.drop_field();
+        ensure!(
+            start.elapsed().as_secs() < secs,
+            "no matching card within {secs} s"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(700));
+    }
+}
+
+/// Developer test of cloning (issue #15) on two real cards: a test vault
+/// on the first card, copied to the second (it must hold no application at
+/// all), unlocked there and compared, then both test vaults are wiped. Both
+/// cards must be listed in dev-cards.local. Needs the user to swap cards.
+pub fn run_clone(port: &str) -> Result<()> {
+    use std::time::Instant;
+    use vault::{Argon2Params, CardState, Factor, Kind, Layout, SlotKind};
+    let rand16 = crypto::random::<16>;
+    vault::card::use_test_application();
+    let pw = hex::encode(crypto::random::<16>());
+    println!("Clone self-test (test application F0DF57, test password {pw}).");
+
+    let mut pm3 = Proxmark3::open(port).with_context(|| format!("opening {port}"))?;
+    println!("Put the FIRST card (the original) on the reader ...");
+    let src = wait_for_card(&mut pm3, None, None, 600)?;
+    ensure_dev_card(&src)?;
+    println!("  original: {}", hex::encode_upper(&src));
+    let mut d = Desfire::new(pm3);
+    ensure!(
+        matches!(vault::probe(&mut d)?, CardState::Empty { .. }),
+        "the first card already holds a vault in the test application"
+    );
+    let mut v = vault::create(
+        &mut d,
+        &[(
+            SlotKind::Password {
+                salt: rand16(),
+                params: Argon2Params::DEFAULT,
+            },
+            Factor::Password(pw.as_bytes()),
+        )],
+        Some(Layout {
+            header: 256,
+            body: 256,
+        }),
+    )
+    .context("create the test vault")?;
+    let id = v.add(Kind::Text, "clone test", b"same on both cards", 1)?;
+    v.set_slot_name(0, "test password")?;
+    v.set_offline(true)?;
+    v.save(&mut d)?;
+    step(
+        "ok",
+        "test vault on the original (password, entry, name, option)",
+    );
+
+    let mut pm3 = d.into_inner();
+    pm3.drop_field();
+    let r = (|| -> Result<()> {
+        println!("Now take it away and put the SECOND card (empty) on the reader ...");
+        let dst = wait_for_card(&mut pm3, Some(&src), None, 600)?;
+        ensure_dev_card(&dst)?;
+        println!("  new card: {}", hex::encode_upper(&dst));
+        let mut d = Desfire::new(pm3);
+        let target = v.check_clone_target(&mut d)?;
+        step("ok", &format!("target check: {target:?}"));
+        ensure!(
+            matches!(target, vault::CloneTarget::Ready { .. }),
+            "the second card is not an empty card"
+        );
+        let t = Instant::now();
+        v.clone_to(&mut d).context("clone")?;
+        step("ok", &format!("vault copied in {:.1?}", t.elapsed()));
+        let CardState::Vault(h) = vault::probe(&mut d)? else {
+            bail!("no vault on the copy")
+        };
+        ensure!(
+            h.vault_id == v.header().vault_id,
+            "different vault ID on the copy"
+        );
+        let c = vault::unlock(&mut d, h, &Factor::Password(pw.as_bytes()))
+            .context("unlock the copy")?;
+        ensure!(
+            c.reveal(id).as_deref().map(|s| s.as_slice()) == Some(&b"same on both cards"[..]),
+            "entry differs on the copy"
+        );
+        ensure!(
+            c.slot_name(0) == Some("test password") && c.offline(),
+            "name or option lost"
+        );
+        step(
+            "ok",
+            "copy unlocked with the same password: entry, name and option match",
+        );
+        c.wipe(&mut d).context("wipe the copy")?;
+        step("ok", "test vault wiped on the copy");
+
+        let mut pm3 = d.into_inner();
+        pm3.drop_field();
+        println!("Put the ORIGINAL back on the reader (to wipe its test vault) ...");
+        wait_for_card(&mut pm3, None, Some(&src), 600)?;
+        let mut d = Desfire::new(pm3);
+        v.wipe(&mut d).context("wipe the original")?;
+        step("ok", "test vault wiped on the original");
+        Ok(())
+    })();
+    if let Err(e) = r {
+        println!(
+            "\nTest failed ({e:#}). Put the ORIGINAL back on the reader to wipe its test vault ..."
+        );
+        let mut pm3 = Proxmark3::open(port)?;
+        wait_for_card(&mut pm3, None, Some(&src), 600)?;
+        let mut d = Desfire::new(pm3);
+        v.wipe(&mut d).context("wipe the original")?;
+        println!("Test vault on the original wiped.");
+        return Err(e);
+    }
+    println!("\nClone self-test passed.");
+    Ok(())
+}

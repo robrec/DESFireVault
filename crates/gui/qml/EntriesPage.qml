@@ -33,19 +33,33 @@ Kirigami.ScrollablePage {
         switch (kind) {
         case "bip39": return "wallet-open";
         case "bip39-passphrase": return "dialog-password";
-        case "ssh": return "network-server-symbolic";
+        case "ssh": return "application-x-pem-key";
         default: return "password-copy";
         }
     }
 
     // Someone may be watching: ask before showing, hide at once if a
-    // screen share starts while a secret is shown.
-    function askReveal(id) {
-        if (page.backend.observerLevel >= 2) {
-            watchedDialog.entryId = id;
+    // screen share starts while a secret is shown. A BIP39 seed is always
+    // asked for first (issue #23): it is the whole wallet.
+    function askReveal(entry) {
+        if (entry.kind === "bip39") {
+            seedDialog.entryId = entry.id;
+            seedDialog.open();
+        } else if (page.backend.observerLevel >= 2) {
+            watchedDialog.entryId = entry.id;
             watchedDialog.open();
         } else {
-            page.backend.reveal(id);
+            page.backend.reveal(entry.id);
+        }
+    }
+
+    Connections {
+        target: page.backend
+        function onFinished(op, ok, message) {
+            if (op === "rename") {
+                renameEntryDialog.error = ok ? "" : message;
+                if (ok) renameEntryDialog.close();
+            }
         }
     }
 
@@ -58,6 +72,71 @@ Kirigami.ScrollablePage {
             if (page.backend.observerLevel >= 3 && revealDialog.opened) {
                 revealDialog.close();
                 applicationWindow().showBanner(qsTr("The secret was hidden: someone may be watching your screen now."), false);
+            }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: seedDialog
+        property int entryId: -1
+        title: qsTr("Show the seed words?")
+        subtitle: qsTr("These words are the whole wallet: whoever sees them can take everything in it. Make sure nobody is watching - no one behind you, no camera, no screen sharing or recording.")
+            + (page.backend.observerLevel >= 2
+               ? "\n\n" + qsTr("Right now:") + "\n" + JSON.parse(page.backend.observersJson).filter(o => o.level !== "info").map(o => "• " + o.text).join("\n")
+               : "")
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                text: qsTr("Nobody is watching - show")
+                icon.name: "view-visible"
+                onTriggered: {
+                    seedDialog.close();
+                    page.backend.reveal(seedDialog.entryId);
+                }
+            }
+        ]
+    }
+
+    Kirigami.PromptDialog {
+        id: renameEntryDialog
+        property int entryId: -1
+        property string error: ""
+        function ask(entry) {
+            entryId = entry.id;
+            error = "";
+            labelField.text = entry.label;
+            open();
+            labelField.forceActiveFocus();
+            labelField.selectAll();
+        }
+        function save() {
+            if (!page.backend.busy && labelField.text.trim().length > 0) {
+                error = "";
+                page.backend.renameEntry(entryId, labelField.text);
+            }
+        }
+        title: qsTr("Rename entry")
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                text: qsTr("Save")
+                icon.name: "document-save"
+                enabled: !page.backend.busy && labelField.text.trim().length > 0
+                onTriggered: renameEntryDialog.save()
+            }
+        ]
+        ColumnLayout {
+            QQC2.TextField {
+                id: labelField
+                Layout.fillWidth: true
+                maximumLength: 64
+                onAccepted: renameEntryDialog.save()
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: renameEntryDialog.error.length > 0
+                type: Kirigami.MessageType.Error
+                text: renameEntryDialog.error
             }
         }
     }
@@ -106,27 +185,29 @@ Kirigami.ScrollablePage {
                     QQC2.Label {
                         Layout.fillWidth: true
                         text: item.modelData.kindLabel + " · " + new Date(item.modelData.created * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
-                            + (item.modelData.inAgent ? " · " + qsTr("in the SSH agent")
-                               : item.modelData.agent ? " · " + qsTr("SSH agent: waiting for the card") : "")
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
                 }
-                // SSH keys: into the SSH agent while open and card on the reader.
+                // SSH keys: start the SSH agent with this key (issue #17).
                 QQC2.ToolButton {
                     visible: item.modelData.kind === "ssh"
-                    checkable: true
-                    checked: item.modelData.agent
-                    icon.name: item.modelData.inAgent ? "emblem-checked" : "dialog-password"
-                    text: item.modelData.agent ? qsTr("Take out of the SSH agent") : qsTr("Use in the SSH agent")
+                    icon.name: "utilities-terminal"
+                    text: qsTr("Load into the SSH agent")
                     display: QQC2.AbstractButton.IconOnly
                     enabled: !page.backend.busy
-                    QQC2.ToolTip.text: (item.modelData.inAgent ? qsTr("In the SSH agent now.")
-                            : item.modelData.agent ? qsTr("Goes into the SSH agent while the card is on the reader.")
-                            : qsTr("Not in the SSH agent."))
-                        + " " + text
+                    QQC2.ToolTip.text: qsTr("Load into the SSH agent - the vault is then locked for reading until you end the agent")
                     QQC2.ToolTip.visible: hovered
-                    onClicked: page.backend.setAgentEntry(item.modelData.id, !item.modelData.agent)
+                    onClicked: page.backend.agentStart(item.modelData.id)
+                }
+                QQC2.ToolButton {
+                    icon.name: "edit-rename"
+                    text: qsTr("Rename")
+                    display: QQC2.AbstractButton.IconOnly
+                    enabled: !page.backend.busy
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    onClicked: renameEntryDialog.ask(item.modelData)
                 }
                 QQC2.ToolButton {
                     icon.name: "view-visible"
@@ -134,7 +215,7 @@ Kirigami.ScrollablePage {
                     display: QQC2.AbstractButton.IconOnly
                     QQC2.ToolTip.text: text
                     QQC2.ToolTip.visible: hovered
-                    onClicked: page.askReveal(item.modelData.id)
+                    onClicked: page.askReveal(item.modelData)
                 }
                 QQC2.ToolButton {
                     icon.name: "edit-delete"
@@ -149,7 +230,7 @@ Kirigami.ScrollablePage {
                     }
                 }
             }
-            onClicked: page.askReveal(item.modelData.id)
+            onClicked: page.askReveal(item.modelData)
         }
 
         Kirigami.PlaceholderMessage {
@@ -167,13 +248,7 @@ Kirigami.ScrollablePage {
         }
     }
 
-    footer: QQC2.ToolBar {
-        contentItem: QQC2.Label {
-            text: page.backend.capacity + "  ·  " + page.backend.cardKind + " " + page.backend.cardUid
-            opacity: 0.7
-            elide: Text.ElideRight
-        }
-    }
+
 
     RevealDialog { id: revealDialog }
 

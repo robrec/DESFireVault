@@ -1500,3 +1500,504 @@ de: DESFireVault startet nicht mehr bei der Anmeldung; Schließen des Fensters b
 
 en: Could not change the autostart entry: {}
 de: Der Autostart-Eintrag konnte nicht geändert werden: {}
+
+# --- Tray icon state and notifications (issue #12) ---
+en: No reader connected
+de: Kein Leser angeschlossen
+
+en: Reader ready - no card on it
+de: Leser bereit – keine Karte aufgelegt
+
+en: Empty card - a vault can be set up
+de: Leere Karte – ein Tresor kann eingerichtet werden
+
+en: Vault locked - card on the reader
+de: Tresor gesperrt – Karte liegt auf
+
+en: The card holds an unfinished vault setup
+de: Auf der Karte liegt eine unfertige Tresor-Einrichtung
+
+en: The card on the reader is not a DESFire card
+de: Die aufgelegte Karte ist keine DESFire-Karte
+
+en: Vault unlocked
+de: Tresor entsperrt
+
+en: The card is not on the reader
+de: Die Karte liegt nicht auf
+
+en: %1 SSH key(s) in the SSH agent
+de: %1 SSH-Key(s) im SSH-Agent
+
+en: Online again although the vault keeps the network off
+de: Wieder online, obwohl der Tresor das Netzwerk aus lässt
+
+en: Network off
+de: Netzwerk aus
+
+en: Someone may be watching the screen
+de: Möglicherweise schaut jemand auf den Bildschirm
+
+en: Reader disconnected
+de: Leser getrennt
+
+en: The Proxmark3 is no longer connected.
+de: Der Proxmark3 ist nicht mehr angeschlossen.
+
+en: Reader connected
+de: Leser angeschlossen
+
+en: Card on the reader
+de: Karte aufgelegt
+
+en: Click here to unlock the vault.
+de: Hier klicken, um den Tresor zu entsperren.
+
+en: SSH keys in the agent
+de: SSH-Keys im Agent
+
+en: %1 SSH key(s) from the vault can be used now.
+de: %1 SSH-Key(s) aus dem Tresor sind jetzt nutzbar.
+
+en: SSH keys out of the agent
+de: SSH-Keys aus dem Agent genommen
+
+en: The card is away; the SSH keys come back with it.
+de: Die Karte ist weg; mit ihr kommen die SSH-Keys zurück.
+
+en: Online again
+de: Wieder online
+
+en: The computer is connected to the internet again, although this vault keeps the network off.
+de: Der Computer ist wieder mit dem Internet verbunden, obwohl dieser Tresor das Netzwerk aus lässt.
+
+# --- PIN on every unlock, afterwards (issue #14) ---
+en: Stop asking for the PIN …
+de: PIN nicht mehr abfragen …
+
+en: Ask for the PIN on every unlock …
+de: PIN bei jedem Entsperren abfragen …
+
+en: This key asks for its PIN on every unlock.
+de: Dieser Key fragt bei jedem Entsperren nach seiner PIN.
+
+en: This key opens the vault with a touch.
+de: Dieser Key öffnet den Tresor mit einer Berührung.
+
+en: Ask for the PIN on every unlock
+de: PIN bei jedem Entsperren abfragen
+
+en: Stop asking for the PIN
+de: PIN nicht mehr abfragen
+
+en: Afterwards "%1" opens the vault only with its PIN and a touch. Someone who takes the key cannot use it without the PIN.
+de: Danach öffnet „%1“ den Tresor nur mit seiner PIN und einer Berührung. Wer den Key an sich nimmt, kann ihn ohne PIN nicht benutzen.
+
+en: Afterwards "%1" opens the vault with a touch alone, without its PIN.
+de: Danach öffnet „%1“ den Tresor mit einer Berührung allein, ohne seine PIN.
+
+en: Plug in this key (only this one). It is asked once now - touch it when it blinks.
+de: Stecken Sie diesen Key ein (nur diesen). Er wird jetzt einmal gefragt – berühren Sie ihn, wenn er blinkt.
+
+en: Switch the PIN on
+de: PIN einschalten
+
+en: Switch the PIN off
+de: PIN ausschalten
+
+en: PIN on every unlock is on for this key.
+de: Für diesen Key ist die PIN bei jedem Entsperren eingeschaltet.
+
+en: This key opens the vault with a touch, without its PIN.
+de: Dieser Key öffnet den Tresor jetzt mit einer Berührung, ohne PIN.
+
+en: The plugged-in key is not the key of this entry.
+de: Der eingesteckte Key gehört nicht zu diesem Eintrag.
+
+en: a "key and password" slot keeps its settings; add the key again instead
+de: ein Eintrag „Key und Passwort“ behält seine Einstellungen; fügen Sie den Key stattdessen neu hinzu
+
+# --- Copy the vault to a second card (issue #15) ---
+en: Copy to a second card
+de: Auf eine zweite Karte kopieren
+
+en: Makes an exact twin of this vault on another card: every unlock method, two-factor, entries, names and options. Every unlock method then opens both cards. Changes made later on one card do not reach the other.
+de: Legt einen exakten Zwilling dieses Tresors auf einer anderen Karte an: alle Entsperrmethoden, Zwei-Faktor, Einträge, Namen und Optionen. Jede Entsperrmethode öffnet danach beide Karten. Spätere Änderungen auf einer Karte erreichen die andere nicht.
+
+en: Copy to a second card …
+de: Auf eine zweite Karte kopieren …
+
+en: Take the original away and put the new card on the reader.
+de: Nehmen Sie das Original weg und legen Sie die neue Karte auf.
+
+en: This is the original card - put the new card on the reader.
+de: Das ist die Originalkarte – bitte die neue Karte auflegen.
+
+en: This is not a DESFire card.
+de: Das ist keine DESFire-Karte.
+
+en: This card is not empty (%1 application(s)). To avoid overwriting anything by mistake, only empty cards are taken: wipe it with DESFireVault first (wipe vault or format card), or take a fresh card.
+de: Diese Karte ist nicht leer (%1 Anwendung(en)). Damit nichts versehentlich überschrieben wird, werden nur leere Karten genommen: löschen Sie sie vorher mit DESFireVault (Tresor löschen oder Karte formatieren) oder nehmen Sie eine frische Karte.
+
+en: This card hides its contents, so what is on it is unknown. Format it with DESFireVault first, or take a fresh card.
+de: Diese Karte verbirgt ihren Inhalt, es ist also unbekannt, was darauf liegt. Formatieren Sie sie vorher mit DESFireVault oder nehmen Sie eine frische Karte.
+
+en: Too little memory on this card: %1 bytes free, the vault needs %2.
+de: Zu wenig Speicher auf dieser Karte: %1 Bytes frei, der Tresor braucht %2.
+
+en: Ready: %1, empty, %2 bytes free.
+de: Bereit: %1, leer, %2 Bytes frei.
+
+en: Next
+de: Weiter
+
+en: Copy now
+de: Jetzt kopieren
+
+en: Done
+de: Fertig
+
+en: The original stays on the reader for now. Only an empty card is accepted as the new one (factory new or wiped with DESFireVault), so nothing else can be overwritten.
+de: Das Original bleibt vorerst auf dem Leser. Als neue Karte wird nur eine leere angenommen (fabrikneu oder mit DESFireVault gelöscht), damit nichts anderes überschrieben werden kann.
+
+en: Also copy the card protection (PICC master key and card settings)
+de: Auch den Kartenschutz übernehmen (PICC-Masterkey und Karteneinstellungen)
+
+en: Password of the original's PICC master key
+de: Passwort des PICC-Masterkeys des Originals
+
+en: PICC master key of the original (32 hex digits)
+de: PICC-Masterkey des Originals (32 Hex-Ziffern)
+
+en: The original's key was derived from a password
+de: Der Key des Originals wurde aus einem Passwort abgeleitet
+
+en: Password of the new card's PICC master key
+de: Passwort des PICC-Masterkeys der neuen Karte
+
+en: Current PICC master key of the new card (hex)
+de: Aktueller PICC-Masterkey der neuen Karte (hex)
+
+en: The new card's key was derived from a password
+de: Der Key der neuen Karte wurde aus einem Passwort abgeleitet
+
+en: Switch the random UID on, like on the original (permanent, cannot be undone)
+de: Zufällige UID einschalten wie beim Original (dauerhaft, nicht rückgängig zu machen)
+
+en: The copy is ready. Keep it somewhere safe, apart from the original. Put the original back on the reader now - with another card on it, the vault locks.
+de: Die Kopie ist fertig. Bewahren Sie sie sicher und getrennt vom Original auf. Legen Sie jetzt das Original wieder auf – mit einer anderen Karte auf dem Leser sperrt der Tresor.
+
+en: Now take the original away and put the new card on the reader.
+de: Nehmen Sie jetzt das Original weg und legen Sie die neue Karte auf.
+
+en: The PICC master key of the original is not valid hex of the right length.
+de: Der PICC-Masterkey des Originals ist kein gültiges Hex der richtigen Länge.
+
+en: Only an AES PICC master key is copied; the original still has the factory key type.
+de: Kopiert wird nur ein AES-PICC-Masterkey; das Original hat noch den Werks-Schlüsseltyp.
+
+en: Wrong PICC master key for the original card.
+de: Falscher PICC-Masterkey für die Originalkarte.
+
+en: Start cloning first.
+de: Bitte zuerst das Kopieren starten.
+
+en: Put the new card on the reader.
+de: Legen Sie die neue Karte auf.
+
+en: The card on the reader cannot take the copy.
+de: Die aufgelegte Karte kann die Kopie nicht aufnehmen.
+
+
+en: The card on the reader changed - put the new card on again.
+de: Die aufgelegte Karte hat gewechselt – legen Sie die neue Karte wieder auf.
+
+en: Vault copied to the new card and verified.
+de: Tresor auf die neue Karte kopiert und geprüft.
+
+en: Enter the current PICC master key of the new card.
+de: Geben Sie den aktuellen PICC-Masterkey der neuen Karte ein.
+
+en: The current PICC master key of the new card is not valid hex of the right length.
+de: Der aktuelle PICC-Masterkey der neuen Karte ist kein gültiges Hex der richtigen Länge.
+
+en: The vault is on the new card, but its PICC master key was wrong - the card protection was not copied. Change it in the card settings.
+de: Der Tresor liegt auf der neuen Karte, aber ihr PICC-Masterkey war falsch – der Kartenschutz wurde nicht übernommen. Ändern Sie ihn in den Karteneinstellungen.
+
+en: The PICC master key of the original is not valid.
+de: Der PICC-Masterkey des Originals ist ungültig.
+
+en: The new card does not accept the copied PICC master key - check it!
+de: Die neue Karte nimmt den kopierten PICC-Masterkey nicht an – bitte prüfen!
+
+en: PICC master key copied and verified.
+de: PICC-Masterkey übernommen und geprüft.
+
+en: Card settings copied.
+de: Karteneinstellungen übernommen.
+
+en: Random UID switched on (permanent).
+de: Zufällige UID eingeschaltet (dauerhaft).
+
+en: the new card is not empty - wipe it with DESFireVault first (or format it), or take a fresh card
+de: die neue Karte ist nicht leer – löschen Sie sie vorher mit DESFireVault (oder formatieren Sie sie) oder nehmen Sie eine frische Karte
+
+en: the new card hides its applications - format it with DESFireVault first, or take a fresh card
+de: die neue Karte verbirgt ihre Anwendungen – formatieren Sie sie vorher mit DESFireVault oder nehmen Sie eine frische Karte
+
+en: the new card has {} bytes free, the vault needs {}
+de: die neue Karte hat {} Bytes frei, der Tresor braucht {}
+
+# --- SSH agent mode: the vault is locked for reading (issue #17) ---
+en: SSH agent
+de: SSH-Agent
+
+en: End SSH agent and lock
+de: SSH-Agent beenden und sperren
+
+en: SSH agent active - %1 key(s) in use
+de: SSH-Agent aktiv – %1 Key(s) in Benutzung
+
+en: SSH agent active - waiting for the card
+de: SSH-Agent aktiv – wartet auf die Karte
+
+en: The vault is locked for reading while its keys are in the agent: no secret can be shown, added or changed. Programs can sign with the keys (ssh, git), but not read them.
+de: Der Tresor ist zum Lesen gesperrt, solange seine Keys im Agent sind: kein Geheimnis kann angezeigt, hinzugefügt oder geändert werden. Programme können mit den Keys signieren (ssh, git), sie aber nicht auslesen.
+
+en: The card is not on the reader: the keys are out of the agent and come back with the card.
+de: Die Karte liegt nicht auf: Die Keys sind aus dem Agent genommen und kommen mit der Karte zurück.
+
+en: SSH keys of this vault
+de: SSH-Keys dieses Tresors
+
+en: not in the SSH agent
+de: nicht im SSH-Agent
+
+en: Take out
+de: Herausnehmen
+
+en: Add to the agent
+de: In den Agent
+
+en: End SSH agent and lock the vault
+de: SSH-Agent beenden und Tresor sperren
+
+en: Ending the agent takes every key out and locks the vault; to read secrets again, unlock it. The vault also locks on a locked screen, with another card or by hand.
+de: Beenden nimmt alle Keys heraus und sperrt den Tresor; um wieder Geheimnisse zu lesen, entsperren Sie ihn. Der Tresor sperrt auch bei gesperrtem Bildschirm, mit einer anderen Karte oder von Hand.
+
+en: Load into the SSH agent
+de: In den SSH-Agent laden
+
+en: Load into the SSH agent - the vault is then locked for reading until you end the agent
+de: In den SSH-Agent laden – der Tresor ist dann zum Lesen gesperrt, bis Sie den Agent beenden
+
+en: SSH agent active - %1 key(s); the vault is locked for reading
+de: SSH-Agent aktiv – %1 Key(s); der Tresor ist zum Lesen gesperrt
+
+en: Only SSH keys go into the SSH agent.
+de: Nur SSH-Keys kommen in den SSH-Agent.
+
+en: Start the SSH agent from an SSH entry first.
+de: Starten Sie den SSH-Agent zuerst bei einem SSH-Eintrag.
+
+en: SSH key "{}" is in the SSH agent. The vault is locked for reading while the agent runs.
+de: SSH-Key „{}“ ist im SSH-Agent. Der Tresor ist zum Lesen gesperrt, solange der Agent läuft.
+
+en: SSH key "{}" goes into the SSH agent once the card is on the reader.
+de: SSH-Key „{}“ kommt in den SSH-Agent, sobald die Karte aufliegt.
+
+en: SSH key taken out of the agent.
+de: SSH-Key aus dem Agent genommen.
+
+en: SSH agent ended - vault locked.
+de: SSH-Agent beendet – Tresor gesperrt.
+
+en: The SSH agent is running: the vault is locked for reading. End the SSH agent first.
+de: Der SSH-Agent läuft: Der Tresor ist zum Lesen gesperrt. Beenden Sie zuerst den SSH-Agent.
+
+# --- Backup file (issue #18) ---
+en: Backup file
+de: Backup-Datei
+
+en: Saves the vault as a file, encrypted exactly as on the card: it opens only with the vault's unlock methods. Later it can be put onto a new, empty card (card setup: "Restore from a backup"). Keep it apart from the card - whoever has it can try to guess the password.
+de: Speichert den Tresor als Datei, genauso verschlüsselt wie auf der Karte: Sie öffnet sich nur mit den Entsperrmethoden des Tresors. Später lässt sie sich auf eine neue, leere Karte übertragen (Einrichtung der Karte: „Aus Backup wiederherstellen“). Bewahren Sie sie getrennt von der Karte auf – wer sie hat, kann versuchen, das Passwort zu erraten.
+
+en: Save backup to a file …
+de: Backup in Datei speichern …
+
+en: Save the vault backup
+de: Tresor-Backup speichern
+
+en: DESFireVault backup (*.dfvbak)
+de: DESFireVault-Backup (*.dfvbak)
+
+en: This security key also needs the vault password.
+de: Dieser Security-Key braucht zusätzlich das Tresor-Passwort.
+
+en: Restore from a backup …
+de: Aus Backup wiederherstellen …
+
+en: Open a vault backup
+de: Tresor-Backup öffnen
+
+en: All files (*)
+de: Alle Dateien (*)
+
+en: Restore from a backup
+de: Aus Backup wiederherstellen
+
+en: Restore onto this card
+de: Auf diese Karte übertragen
+
+en: Open the backup with its unlock methods (two for a two-factor vault). It is then written to this empty card - an exact copy of the vault at the time of the backup.
+de: Öffnen Sie das Backup mit seinen Entsperrmethoden (zwei bei einem Zwei-Faktor-Tresor). Es wird dann auf diese leere Karte geschrieben – eine exakte Kopie des Tresors zum Zeitpunkt des Backups.
+
+en: Use the plugged-in security key
+de: Den eingesteckten Security-Key verwenden
+
+en: Use a security key (plug it in)
+de: Einen Security-Key verwenden (einstecken)
+
+en: Backup saved: {}
+de: Backup gespeichert: {}
+
+en: Lock the open vault first.
+de: Sperren Sie zuerst den offenen Tresor.
+
+en: Vault restored from the backup - {} entries.
+de: Tresor aus dem Backup wiederhergestellt – {} Einträge.
+
+en: not a DESFireVault backup file
+de: keine DESFireVault-Backup-Datei
+
+en: the backup file is damaged (checksum)
+de: die Backup-Datei ist beschädigt (Prüfsumme)
+
+# --- About page (issue #22) ---
+en: About DESFireVault
+de: Über DESFireVault
+
+en: Version %1
+de: Version %1
+
+en: Stores seeds, passphrases, passwords and SSH keys encrypted on MIFARE DESFire cards and NFC implants - as a backup, or as a vault you always carry.
+de: Speichert Seeds, Passphrasen, Passwörter und SSH-Keys verschlüsselt auf MIFARE-DESFire-Karten und NFC-Implantaten – als Backup oder als Tresor, den man immer dabei hat.
+
+en: Author:
+de: Autor:
+
+en: E-mail:
+de: E-Mail:
+
+en: Matrix:
+de: Matrix:
+
+en: Source code:
+de: Quellcode:
+
+en: Report a problem:
+de: Problem melden:
+
+en: Issues
+de: Issues
+
+en: Licence:
+de: Lizenz:
+
+en: How it protects your secrets
+de: Wie es Ihre Geheimnisse schützt
+
+en: Your entries are encrypted on this computer before they reach the card (XChaCha20-Poly1305 with a random key; that key is unlocked by your password with Argon2id, your recovery key or your FIDO2 security key). On top of that the card protects the data with AES-128. The formats are documented, so other tools can read your data too.
+de: Ihre Einträge werden auf diesem Computer verschlüsselt, bevor sie auf die Karte kommen (XChaCha20-Poly1305 mit einem Zufallsschlüssel; diesen öffnen Ihr Passwort über Argon2id, Ihr Recovery-Key oder Ihr FIDO2-Security-Key). Zusätzlich schützt die Karte die Daten mit AES-128. Die Formate sind dokumentiert, andere Werkzeuge können Ihre Daten also auch lesen.
+
+en: Cryptography and formats
+de: Kryptographie und Formate
+
+en: Security features per card type
+de: Sicherheitsfunktionen je Kartentyp
+
+en: Changes per version
+de: Änderungen je Version
+
+en: Built with
+de: Gebaut mit
+
+en: Rust, Qt 6 and KDE Kirigami (via cxx-qt), the RustCrypto libraries, and the Proxmark3 as the card reader.
+de: Rust, Qt 6 und KDE Kirigami (über cxx-qt), den RustCrypto-Bibliotheken und dem Proxmark3 als Kartenleser.
+
+en: This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or later. It comes without any warranty. Keep a backup of your secrets elsewhere as well.
+de: Dieses Programm ist freie Software: Sie können es unter den Bedingungen der GNU General Public License, Version 3 oder später, weitergeben und verändern. Es wird ohne jede Gewährleistung bereitgestellt. Bewahren Sie Ihre Geheimnisse zusätzlich an anderer Stelle auf.
+
+# --- UI adjustments (issue #23) ---
+en: {} of {} bytes free
+de: {} von {} Bytes frei
+
+en: What this means
+de: Was das bedeutet
+
+en: Show the seed words?
+de: Seed-Wörter anzeigen?
+
+en: These words are the whole wallet: whoever sees them can take everything in it. Make sure nobody is watching - no one behind you, no camera, no screen sharing or recording.
+de: Diese Wörter sind die ganze Wallet: Wer sie sieht, kann alles darin nehmen. Stellen Sie sicher, dass niemand zuschaut – niemand hinter Ihnen, keine Kamera, keine Bildschirmfreigabe oder Aufnahme.
+
+en: Right now:
+de: Gerade jetzt:
+
+en: Nobody is watching - show
+de: Niemand schaut zu – anzeigen
+
+en: Rename entry
+de: Eintrag umbenennen
+
+en: Entry renamed and saved.
+de: Eintrag umbenannt und gespeichert.
+
+en: No entry with this id.
+de: Kein Eintrag mit dieser ID.
+
+en: label must be 1..={} bytes
+de: die Bezeichnung muss 1 bis {} Bytes lang sein
+
+# --- Card features explained (issue #23) ---
+en: ✓ the card has it · ✗ not on this generation · "used" = DESFireVault makes use of it. The (i) button explains each feature.
+de: ✓ die Karte hat es · ✗ nicht in dieser Generation · „genutzt“ = DESFireVault verwendet es. Der (i)-Knopf erklärt jede Funktion.
+
+en: What is this?
+de: Was ist das?
+
+en: Card and application keys use AES-128, a current standard cipher. Older cards also allow DES or 3DES keys, which count as weak today; the vault's own keys are always AES.
+de: Karten- und Anwendungsschlüssel nutzen AES-128, eine aktuelle Standard-Verschlüsselung. Ältere Karten erlauben auch DES- oder 3DES-Schlüssel, die heute als schwach gelten; die Schlüssel des Tresors sind immer AES.
+
+en: EV1 protects the radio link with AES and a MAC that chains every message of a session. It works, but has no command counter, so it protects less against replayed or reordered commands.
+de: EV1 schützt die Funkverbindung mit AES und einem MAC, der alle Nachrichten einer Sitzung verkettet. Das funktioniert, hat aber keinen Befehlszähler und schützt daher schwächer gegen wiederholte oder umsortierte Befehle.
+
+en: Every command carries a counter and a transaction ID and is protected with AES-CMAC, so a recorded, replayed or reordered command is refused by the card.
+de: Jeder Befehl trägt einen Zähler und eine Transaktions-ID und ist mit AES-CMAC geschützt; einen mitgeschnittenen, wiederholten oder umsortierten Befehl weist die Karte zurück.
+
+en: The card keeps the old and the new content of a file and switches only on commit. If the card is pulled away while writing, the old vault stays intact.
+de: Die Karte hält alten und neuen Inhalt einer Datei und schaltet erst beim Commit um. Wird die Karte beim Schreiben weggezogen, bleibt der alte Tresor intakt.
+
+en: An NXP signature over the UID proves that the chip is a genuine NXP chip and not a clone.
+de: Eine NXP-Signatur über die UID belegt, dass der Chip ein echter NXP-Chip ist und kein Nachbau.
+
+en: The card answers with a new random ID every time, so it cannot be recognised or tracked by its UID. The real UID can only be read after authenticating. Cannot be undone.
+de: Die Karte antwortet jedes Mal mit einer neuen zufälligen ID und lässt sich so nicht an ihrer UID wiedererkennen oder verfolgen. Die echte UID ist erst nach der Anmeldung lesbar. Nicht rückgängig zu machen.
+
+en: The card signs every transaction for a back-end system (payment, ticketing). A vault does not need it.
+de: Die Karte signiert jede Transaktion für ein Hintergrundsystem (Bezahlen, Tickets). Ein Tresor braucht das nicht.
+
+en: Lets a card issuer move all cards to new keys over time. DESFireVault re-wraps its own keys instead.
+de: Erlaubt einem Kartenherausgeber, alle Karten nach und nach auf neue Schlüssel umzustellen. DESFireVault wickelt stattdessen seine eigenen Schlüssel neu ein.
+
+en: Lets a third party install its own application on the card with limited rights. Meant for card issuers.
+de: Erlaubt einem Dritten, mit eingeschränkten Rechten eine eigene Anwendung auf die Karte zu bringen. Für Kartenherausgeber gedacht.
+
+en: Measures how fast the card answers to detect relay attacks, where someone forwards the radio link over a distance. Used by access systems.
+de: Misst, wie schnell die Karte antwortet, um Relay-Angriffe zu erkennen, bei denen jemand die Funkverbindung über eine Strecke weiterleitet. Für Zutrittssysteme.
+
+en: On every tap the card puts a fresh, signed value into an NFC link, so a phone can check that the card is genuine.
+de: Bei jedem Antippen schreibt die Karte einen frischen, signierten Wert in einen NFC-Link, sodass ein Handy prüfen kann, ob die Karte echt ist.
+
+en: Limits how long a transaction may take, against slow relay attacks.
+de: Begrenzt, wie lange eine Transaktion dauern darf – gegen langsame Relay-Angriffe.

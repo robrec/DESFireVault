@@ -120,9 +120,19 @@ im KDE-Stil (Kirigami / Plasma-Komponenten).
   (`org.freedesktop.ScreenSaver.GetActive` bzw. logind `LockedHint`, Plasma
   sperrt auch beim Zuklappen) und eine andere Karte auf dem Leser.
 - **Meldungen** stehen immer oben als Banner (Erfolg blendet aus, Fehler
-  bleiben); „Key berühren“ und Kartenarbeit erscheinen als zentriertes Overlay.
+  bleiben); „Key berühren“ und Kartenarbeit erscheinen als zentriertes,
+  modales Popup in der Overlay-Ebene über allen Dialogen (als einfaches
+  Element des Fensters lag es hinter offenen Dialogen, Issue #13).
 - **Tray-Icon** über `Qt.labs.platform` (auf Plasma ein StatusNotifierItem);
-  optional Start bei der Anmeldung nur im Tray (s. unten).
+  optional Start bei der Anmeldung nur im Tray (s. unten). Eigene
+  SVG-Symbole (`crates/gui/icons`, erzeugt von `scripts/make_tray_icons.py`,
+  per `qrc_resources` neben den QML-Dateien): Schild grau/grün/orange für
+  kein Tresor/gesperrt/entsperrt, Abzeichen für kein Leser (✕), leere Karte
+  (+), Problem (!), Karte weg (–). Tooltip mit Zustand in Worten.
+  Benachrichtigungen über `SystemTrayIcon.showMessage` (auf Plasma
+  org.freedesktop.Notifications), nur wenn das Fenster nicht im Vordergrund
+  ist und nicht in den ersten 4 s nach dem Start; Klick öffnet das Fenster
+  (Issue #12). Laufzeit braucht `qt6-qtsvg`.
 - **Grenzen:** Text aus Qt-Eingabefeldern liegt intern als nicht nullbare
   Kopie vor. `PR_SET_DUMPABLE=0` verhindert, dass sich die App beim
   Desktop-Portal registriert (Meldung „Could not register app ID“) – gewollt.
@@ -227,22 +237,30 @@ Software-Schalter, Optionsbyte gegen Software- und echte EV3 (#1dev,
 `dev-vault-selftest`). Das echte Ausschalten nicht automatisch (es trennt
 den Testrechner).
 
-#### SSH-Keys im SSH-Agent (Issue #2)
+#### SSH-Keys im SSH-Agent (Issues #2, #17)
 
-Pro SSH-Eintrag ein Opt-in, als Liste von Eintrags-IDs in einem optionalen
-Abschnitt nach dem Optionsbyte im verschlüsselten Body (1.0.3 liest ihn
-nicht, verliert ihn aber beim Speichern; ältere Versionen ebenso).
+Ein Key kommt nur in den Agent, wenn der Nutzer ihn im entsperrten Tresor
+beim Eintrag startet (`Cmd::AgentStart`); das schaltet den **Agent-Modus**
+ein: Der Tresor ist zum Lesen gesperrt, bis der Agent endet. Die Oberfläche
+zeigt dann die Seite `AgentPage.qml` (nur Namen der SSH-Einträge, Keys dazu-
+oder herausnehmen, „beenden und sperren“), Tresor- und Karteneinstellungen
+sind gesperrt; der Worker lehnt zusätzlich jeden Befehl außer Sperren,
+Agent-Befehlen und der lesenden Karteninfo ab. `AgentStop` sperrt den
+Tresor ganz – sonst könnte jeder am Rechner den Agent beenden und dann lesen.
+Die frühere dauerhafte Auswahl im Body (Liste der Eintrags-IDs, 1.0.4) wird
+nicht mehr benutzt; das Format liest sie weiter.
 
-Worker (`sync_agent`, nach jedem Befehl und alle 2 s): Soll-Zustand = die
-gewählten Keys, wenn der Tresor offen ist (nicht `pending`, also erst nach
-der Netzwerktrennung) **und** die Karte da ist; sonst keiner. „Karte da“
+Worker (`sync_agent`, nach jedem Befehl und alle 2 s): Soll-Zustand = die im
+Agent-Modus gewählten Keys, wenn der Tresor offen ist (nicht `pending`, also
+erst nach der Netzwerktrennung) **und** die Karte da ist; sonst keiner. „Karte da“
 für den Agent: Leser verbunden und weniger als 5 Fehlversuche in Folge
 (`AGENT_MISSES`, ≈ 10 s) – großzügiger als die Anzeige (3), weil einzelne
 Abfragen, besonders bei Implantaten, danebengehen. Ein Key, der nicht
 hinzukam (Passphrase abgebrochen, falsch), wird erst nach Wiederauflegen der
 Karte oder erneutem Einschalten wieder versucht, sonst fragte `ksshaskpass`
 alle 2 s. Solange Keys geladen sind und die Karte da ist, entfällt die
-Inaktivitätssperre; Bildschirmsperre und Kartenwechsel sperren weiter.
+Inaktivitätssperre (nur im Agent-Modus); Bildschirmsperre und Kartenwechsel
+sperren weiter.
 
 Crate `sshagent`: Hinzufügen mit `ssh-add -q -t 28800 -` (Key über stdin,
 `SSH_ASKPASS_REQUIRE=force`, `ksshaskpass` falls `SSH_ASKPASS` fehlt);
@@ -346,6 +364,13 @@ Recovery + Key, Key 1 + Key 2), eine allein – auch der Recovery-Key – nicht.
   Kontakt), daher vorerst nur für Leser, die den Key stabil erkennen. Ein Leser
   kann nur mit einem Chip gleichzeitig sprechen: Karte → Key → Karte.
 - **PIN:** Beim Entsperren Opt-in (`--fido2-pin`), Standard ist nur Antippen.
+  Nachträglich umschaltbar (Tresor-Einstellungen, Issue #14): hmac-secret
+  liefert mit PIN ein anderes Geheimnis („CredRandomWithUV“) als ohne, also
+  schreibt `fido::set_pin_required` den Eintrag mit neuem Salz und neuem
+  Geheimnis neu (Einschalten braucht die PIN, Ausschalten eine Berührung;
+  ein fremder Key scheitert mit `NoCredential`). `Vault::replace_slot`
+  behält dabei Position und Namen – auch beim Passwortwechsel. Einträge
+  „Key und Passwort“ (alt) werden nicht umgestellt.
   Beim *Einrichten* verlangen CTAP-2.0-Keys mit gesetzter PIN sie einmal
   (Option `makeCredUvNotRqd` fehlt, z. B. YubiKey 5 mit FW 5.2–5.4).
   Vor jeder PIN-Verwendung wird der Fehlversuchszähler gelesen (unter 5 →
@@ -403,6 +428,63 @@ Nebenwege werden geschlossen:
 - Grenze: Qt legt Text aus Eingabefeldern intern als Kopien ab, die sich nicht
   nullen lassen. Deshalb möglichst Auswahl statt Freitext, keine
   Zwischenablage, eigener gehärteter Prozess.
+
+## Klonen auf eine zweite Karte (Issue #15)
+
+`Vault::clone_to` legt auf einer leeren Karte dieselbe Anwendung an wie
+`create` – aber mit den Schlüsseln des offenen Tresors – und schreibt
+denselben Header und Body: gleiche Tresor-ID, gleiche Entsperrmethoden
+(auch Zwei-Faktor), Einträge, Namen, Optionen, KEK-Tabelle. Jede
+Entsperrmethode öffnet beide Karten; spätere Änderungen auf einer Karte
+erreichen die andere nicht (neu kopieren: Kopie erst löschen).
+
+Ziel nur, wenn `check_clone_target` `Ready` sagt: **keine einzige Anwendung**
+(fabrikneu oder mit DESFireVault formatiert/gelöscht), lesbares
+Anwendungsverzeichnis, genug Speicher. Eine Karte mit Anwendungen
+(`NotEmpty`), verborgenem Verzeichnis (`Hidden`) oder zu wenig Platz wird
+abgelehnt, ohne dass etwas geschrieben wird. Scheitert das Speichern, wird
+die neue Anwendung wieder gelöscht (wie bei `create`).
+
+App (Worker-Modus „clone“): Schritt 1 merkt sich PICC-Key-Typ,
+-Einstellungen und zufällige UID (4 Byte, beginnt mit 0x08) des Originals;
+soll der Kartenschutz mit, wird der eingegebene Original-PICC-Key sofort am
+Original geprüft. Schritt 2: Solange der Modus läuft, sperrt eine andere
+Karte den Tresor nicht, sondern wird als Ziel geprüft und angezeigt.
+Schritt 3: Tresor kopieren; danach optional mit dem aktuellen Key der neuen
+Karte (bei Werkskarten vom Nutzer eingetippt, nie automatisch probiert)
+PICC-Masterkey setzen und prüfen, Einstellungen übernehmen, zufällige UID
+nur nach Bestätigung. „Fertig“ beendet den Modus; liegt dann eine andere
+Karte auf, sperrt der Tresor wie immer. Die Aktualisierung nach jedem
+Befehl liest nur noch die Karte, deren UID die Ansicht zeigt.
+
+Getestet: Software-Karten (Zwilling öffnet mit denselben Methoden, Name,
+Option, Zwei-Faktor; volle Karte, fremde Anwendung und zu kleine Karte
+abgelehnt, nichts geschrieben). Auf echter Hardware: `dev-clone-selftest`
+(zwei Karten aus `dev-cards.local`, mit Kartentausch) am 2026-11-29 von
+einem EV1-Keyfob auf eine EV3 bestanden (Klon in 0,5 s, Kopie mit demselben
+Passwort geöffnet); eine nicht leere Karte wurde dabei zu Recht abgelehnt.
+
+## Backup-Datei (Issue #18)
+
+`Vault::backup` schreibt, was die Karte hält: `DFVBAK01`, Header- und
+Body-Größe der Anwendung, Header (Entsperrmethoden, öffentlich wie auf der
+Karte) und Body – frisch versiegelt mit dem Body-Schlüssel des Tresors, wie
+`save` es auf die Karte schreibt – plus SHA-256 über alles (nur gegen
+beschädigte oder abgeschnittene Dateien; Header und Body sind selbst
+authentisiert). Die Datei ist damit so viel wert wie die Karte ohne ihre
+Entsperrmethoden: Wer sie hat, kann wie beim Header auf der Karte offline
+Passwörter raten (Argon2id bremst); die Karten-Schlüssel der Anwendung
+fehlen ihr dagegen ganz, sie werden aus dem DEK abgeleitet. App und CLI
+schreiben sie mit Rechten 600; die CLI überschreibt nie eine vorhandene
+Datei.
+
+Wiederherstellen: `Backup::parse` → Entsperrmethoden gegen den Header aus der
+Datei (wie beim Entsperren einer Karte, auch Zwei-Faktor und FIDO2) →
+`Backup::open` (gemeinsamer Weg mit dem Entsperren: `vault_from_sealed`) →
+`Vault::clone_to` auf eine **leere** Karte (dieselbe Prüfung wie beim
+Klonen). Danach ist der Tresor offen. Getestet gegen Software-Karten
+(beschädigte, abgeschnittene, fremde Dateien abgelehnt; nicht leere Karte
+abgelehnt); das Schreiben auf echte Karten ist derselbe Weg wie beim Klonen.
 
 ## Kartenlayout
 
@@ -717,8 +799,10 @@ nur Releases. `packaging/ci-github.sh <Tag>`:
    ab, ohne etwas zu ändern;
 4. legt das GitHub-Release an und hängt die Dateien an (REST-API mit
    `GH_PUSH_TOKEN`, Fine-grained, „Contents: Read and write“, nur dieses
-   Repo). Ein schon vorhandenes Release bleibt unverändert; ein erneuter Lauf
-   ist harmlos.
+   Repo). Ohne Token wird nur dieser Schritt übersprungen (Warnung im Log);
+   ein späterer Lauf mit Token legt das Release an, ohne den Snapshot zu
+   wiederholen. Ein schon vorhandenes Release bleibt unverändert; ein
+   erneuter Lauf ist harmlos.
 
 Auslöser: Job `github` der Pipeline für Tags `vX.Y.0` nach dem Release, oder
 das Häkchen „github“ beim manuellen Start; für ein früheres Release der
@@ -750,10 +834,14 @@ Version 1.1 ist fertig (s. Meilensteine). Offen, in dieser Reihenfolge:
    (Karte weg/zurück), Start im Tray unter Plasma, die neuen Dialoge. Alles
    ist automatisch getestet, aber nicht von Hand mit Karte.
 
-1. **EV1 auf echter Hardware prüfen – nach Version 1**, wenn mit EV3 alles
-   sauber läuft. Der Fallback ist umgesetzt und gegen die
-   Software-Karte getestet; die einzige EV1 (#dev4, eventuell ein Implantat)
-   bekam für AES zu wenig Feldenergie. **Nicht vergessen.**
+1. ✅ **EV1 auf echter Hardware geprüft** (2026-11-29, EV1-Keyfob #dev4, HW
+   01.00 / SW 01.04, 8 KiB): `dev-selftest` (AES mit EV1 Secure Messaging,
+   verschlüsselte Backup-Datei mit Transaktion, ChangeKey, Zugriffsrechte)
+   und `dev-vault-selftest` (Tresor anlegen, entsperren, Passwort- und
+   Recovery-Wechsel, Zwei-Faktor an/aus, Offline-Option, Löschen) bestanden.
+   Die AES-Anmeldung scheitert bei diesem Keyfob gelegentlich am Funk
+   („reader did not answer in time“); die Wiederholungen im Tresor-Code
+   fangen das ab. Offen: die App mit einem echten Tresor auf EV1.
 2. **Plasma-Applet** nach Vorbild plasma-vault (Status über D-Bus).
 3. **Flipper One:** `.deb` für Flipper OS, Bedienung über das Display.
 4. **FIDO2 per NFC** ist umgesetzt, mit Proxmark3 Easy + YubiKey aber wegen
@@ -796,5 +884,9 @@ Version 1.1 ist fertig (s. Meilensteine). Offen, in dieser Reihenfolge:
    Start bei der Anmeldung im Tray (Issue #10), klarere Dialoge für
    Passwort ändern und Umbenennen (Issue #9), Kopie jedes Releases `X.Y.0`
    nach GitHub (Issue #7).
-10. ⏳ v1.2: MIFARE Classic und Übersicht der Sicherheitsfunktionen
-    (Issue #4); EV1-Hardwareprüfung, Applet, Flipper One.
+10. ✅ **Version 1.2.0** (Meilenstein v1.2): Klonen auf eine zweite Karte
+    (#15), SSH-Agent-Modus (#17), Backup-Datei (#18), Doku zu Speicher,
+    Sicherheitsfunktionen und Kryptographie (#19–#21), Über-Seite (#22),
+    UI-Anpassungen (#23); EV1 auf echter Hardware geprüft.
+11. ⏳ v1.5: MIFARE Classic und Übersicht aller Kartentypen in der App (Issue
+    #4), optionales FIPS-Profil (#16); Applet, Flipper One.

@@ -104,6 +104,54 @@ pub fn new_slot<C: Ctap>(
     })
 }
 
+/// Switch "PIN on every unlock" for FIDO2 slot `index`, with its key
+/// plugged in. The key's hmac-secret differs with and without PIN (CTAP 2.1
+/// "with UV" / "without UV" secret), so the slot gets a new salt and secret:
+/// put the result in its place with [`crate::Vault::replace_slot`]. `token`
+/// is needed to switch the PIN on; switching it off needs only a touch.
+/// A key that is not the slot's answers `NoCredential`.
+pub fn set_pin_required<C: Ctap>(
+    client: &mut Client<C>,
+    header: &Header,
+    index: usize,
+    pin_on_unlock: bool,
+    token: Option<&PinToken>,
+) -> Result<Fido2Slot, Error> {
+    let Some(SlotKind::Fido2 {
+        credential_id,
+        password,
+        ..
+    }) = header.slots.get(index).map(|s| &s.kind)
+    else {
+        return Err(Error::Invalid("not a security key slot".into()));
+    };
+    if password.is_some() {
+        return Err(Error::Invalid(
+            "a \"key and password\" slot keeps its settings; add the key again instead".into(),
+        ));
+    }
+    if pin_on_unlock && token.is_none() {
+        return Err(Error::Fido(fido2::Error::PinRequired));
+    }
+    let mut hmac_salt = [0u8; 32];
+    getrandom_fill(&mut hmac_salt);
+    let secret = client.hmac_secret(
+        credential_id,
+        &hmac_salt,
+        if pin_on_unlock { token } else { None },
+    )?;
+    Ok(Fido2Slot {
+        kind: SlotKind::Fido2 {
+            credential_id: credential_id.clone(),
+            hmac_salt,
+            pin_required: pin_on_unlock,
+            password: None,
+        },
+        secret,
+        password: None,
+    })
+}
+
 /// Which FIDO2 slots exist and whether any needs a PIN / password.
 pub fn slots_overview(header: &Header) -> (usize, bool, bool) {
     let mut n = 0;
@@ -300,6 +348,82 @@ mod tests {
         };
         let mut c = Client::connect(&mut stranger).unwrap();
         assert!(open(&mut c, &h, None, None).is_err());
+    }
+
+    #[test]
+    fn pin_on_unlock_switched_later() {
+        let mut key = MockKey::new(Some("1234"), Protocol::V2);
+        let mut other = MockKey::new(None, Protocol::V1);
+        let mut card = MockCard::new(8192);
+        let mut d = Desfire::new(&mut card);
+        let slot = {
+            let mut c = Client::connect(&mut key).unwrap();
+            let t = pin_token(&mut c, Some("1234")).unwrap();
+            new_slot(
+                &mut c,
+                t.as_ref(),
+                &NewSlot {
+                    pin_on_unlock: false,
+                    password: None,
+                    label: "k",
+                },
+            )
+            .unwrap()
+        };
+        let mut v = create(&mut d, &[(slot.kind.clone(), slot.factor())], None).unwrap();
+        v.set_slot_name(0, "YubiKey blue").unwrap();
+        v.save(&mut d).unwrap();
+
+        let relock = |d: &mut Desfire<&mut MockCard>, key: &mut MockKey, pin: Option<&str>| {
+            let CardState::Vault(h) = probe(d).unwrap() else {
+                panic!()
+            };
+            let mut c = Client::connect(key).unwrap();
+            let t = pin_token(&mut c, pin).unwrap();
+            let opened = open(&mut c, &h, t.as_ref(), None)?;
+            unlock_opened(d, h, vec![opened])
+        };
+
+        // Switch the PIN on: the PIN is needed for that.
+        {
+            let mut c = Client::connect(&mut key).unwrap();
+            assert!(matches!(
+                set_pin_required(&mut c, v.header(), 0, true, None),
+                Err(Error::Fido(fido2::Error::PinRequired))
+            ));
+            let t = pin_token(&mut c, Some("1234")).unwrap();
+            let s = set_pin_required(&mut c, v.header(), 0, true, t.as_ref()).unwrap();
+            v.change_slots(&mut d, |v| v.replace_slot(0, s.kind.clone(), &s.factor()))
+                .unwrap();
+            // Another key cannot switch this slot.
+            let mut o = Client::connect(&mut other).unwrap();
+            assert!(set_pin_required(&mut o, v.header(), 0, false, None).is_err());
+        }
+        drop(v);
+        assert!(
+            relock(&mut d, &mut key, None).is_err(),
+            "touch alone no longer opens"
+        );
+        let mut v = relock(&mut d, &mut key, Some("1234")).unwrap();
+        assert_eq!(v.slot_name(0), Some("YubiKey blue"), "name kept");
+        assert!(matches!(
+            v.header().slots[0].kind,
+            SlotKind::Fido2 {
+                pin_required: true,
+                ..
+            }
+        ));
+
+        // And off again: a touch is enough.
+        {
+            let mut c = Client::connect(&mut key).unwrap();
+            let s = set_pin_required(&mut c, v.header(), 0, false, None).unwrap();
+            v.change_slots(&mut d, |v| v.replace_slot(0, s.kind.clone(), &s.factor()))
+                .unwrap();
+        }
+        drop(v);
+        let v = relock(&mut d, &mut key, None).unwrap();
+        assert_eq!(v.slot_name(0), Some("YubiKey blue"));
     }
 
     #[test]

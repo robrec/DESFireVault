@@ -4,6 +4,8 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQuick.Dialogs
+import QtCore
 import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
@@ -53,7 +55,10 @@ Kirigami.ScrollablePage {
                 // banner at the top is hidden behind it).
                 renameDialog.error = ok ? "" : message;
                 pwDialog.error = ok ? "" : message;
+                keyPinDialog.error = ok ? "" : message;
                 if (ok) {
+                    keyPinDialog.close();
+                    keyPinField.text = "";
                     keyName.text = "";
                     renameDialog.close();
                     pwDialog.close();
@@ -66,6 +71,8 @@ Kirigami.ScrollablePage {
                     removeDialog.close();
                     tfDialog.close();
                 }
+            } else if (op === "clone") {
+                cloneDialog.error = ok ? "" : message;
             } else if (op === "recovery" && ok) {
                 page.recoveryShown = "";
                 recoveryDialog.close();
@@ -148,6 +155,17 @@ Kirigami.ScrollablePage {
                     QQC2.ToolTip.text: text
                     QQC2.ToolTip.visible: hovered
                     onClicked: pwDialog.ask()
+                }
+                QQC2.ToolButton {
+                    visible: slotRow.modelData.kind === "fido2"
+                    icon.name: slotRow.modelData.pin ? "auth-sim-locked" : "auth-sim"
+                    text: slotRow.modelData.pin ? qsTr("Stop asking for the PIN …") : qsTr("Ask for the PIN on every unlock …")
+                    display: QQC2.AbstractButton.IconOnly
+                    enabled: !page.backend.busy
+                    QQC2.ToolTip.text: (slotRow.modelData.pin ? qsTr("This key asks for its PIN on every unlock.") : qsTr("This key opens the vault with a touch."))
+                        + " " + text
+                    QQC2.ToolTip.visible: hovered
+                    onClicked: keyPinDialog.ask(slotRow.modelData)
                 }
                 QQC2.ToolButton {
                     icon.name: "edit-rename"
@@ -315,6 +333,43 @@ Kirigami.ScrollablePage {
             onClicked: page.backend.addFido2(keyPinOnUnlock.checked, keyPin.text, keyName.text)
         }
 
+        // --- Clone ---------------------------------------------------------
+        Kirigami.Heading { level: 2; text: qsTr("Copy to a second card") }
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("Makes an exact twin of this vault on another card: every unlock method, two-factor, entries, names and options. Every unlock method then opens both cards. Changes made later on one card do not reach the other.")
+        }
+        QQC2.Button {
+            text: qsTr("Copy to a second card …")
+            icon.name: "edit-copy"
+            enabled: !page.backend.busy && page.backend.cardPresent
+            onClicked: cloneDialog.ask()
+        }
+
+        // --- Backup --------------------------------------------------------
+        Kirigami.Heading { level: 2; text: qsTr("Backup file") }
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("Saves the vault as a file, encrypted exactly as on the card: it opens only with the vault's unlock methods. Later it can be put onto a new, empty card (card setup: \"Restore from a backup\"). Keep it apart from the card - whoever has it can try to guess the password.")
+        }
+        QQC2.Button {
+            text: qsTr("Save backup to a file …")
+            icon.name: "document-save-as"
+            enabled: !page.backend.busy
+            onClicked: backupFileDialog.open()
+        }
+        FileDialog {
+            id: backupFileDialog
+            title: qsTr("Save the vault backup")
+            fileMode: FileDialog.SaveFile
+            defaultSuffix: "dfvbak"
+            nameFilters: [qsTr("DESFireVault backup (*.dfvbak)")]
+            currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+            onAccepted: page.backend.exportBackup(selectedFile.toString())
+        }
+
         // --- Network -------------------------------------------------------
         Kirigami.Heading { level: 2; text: qsTr("Network") }
         QQC2.Switch {
@@ -404,6 +459,218 @@ Kirigami.ScrollablePage {
                 visible: renameDialog.error.length > 0
                 type: Kirigami.MessageType.Error
                 text: renameDialog.error
+            }
+        }
+    }
+
+    // Copy the vault to a second card (issue #15).
+    Kirigami.Dialog {
+        id: cloneDialog
+        property string error: ""
+        readonly property string step: page.backend.cloneStep
+        readonly property var target: page.backend.cloneTargetJson.length > 0 ? JSON.parse(page.backend.cloneTargetJson) : null
+        readonly property var source: page.backend.cloneSourceJson.length > 0 ? JSON.parse(page.backend.cloneSourceJson) : null
+        readonly property bool needTargetKey: source !== null && source.copyPicc
+        function ask() {
+            error = "";
+            copyPicc.checked = false;
+            sourceKey.text = "";
+            targetKey.text = "";
+            randomUid.checked = false;
+            open();
+        }
+        function keyHex(field, isPassword) {
+            return isPassword.checked ? page.backend.piccKeyFromPassword(field.text) : field.text.replace(/\s/g, "");
+        }
+        function targetText() {
+            const t = cloneDialog.target;
+            if (!t) return qsTr("Take the original away and put the new card on the reader.");
+            switch (t.state) {
+            case "original": return qsTr("This is the original card - put the new card on the reader.");
+            case "notDesfire": return qsTr("This is not a DESFire card.");
+            case "notEmpty": return qsTr("This card is not empty (%1 application(s)). To avoid overwriting anything by mistake, only empty cards are taken: wipe it with DESFireVault first (wipe vault or format card), or take a fresh card.").arg(t.applications);
+            case "hidden": return qsTr("This card hides its contents, so what is on it is unknown. Format it with DESFireVault first, or take a fresh card.");
+            case "tooSmall": return qsTr("Too little memory on this card: %1 bytes free, the vault needs %2.").arg(t.free).arg(t.needed);
+            case "ready": return qsTr("Ready: %1, empty, %2 bytes free.").arg(t.kind).arg(t.free);
+            default: return "";
+            }
+        }
+        title: qsTr("Copy to a second card")
+        preferredWidth: Kirigami.Units.gridUnit * 26
+        padding: Kirigami.Units.largeSpacing
+        closePolicy: QQC2.Popup.NoAutoClose
+        onRejected: page.backend.cloneFinish()
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                visible: cloneDialog.step === ""
+                text: qsTr("Next")
+                icon.name: "go-next"
+                enabled: !page.backend.busy && (!copyPicc.checked || cloneDialog.keyHex(sourceKey, sourceIsPassword).length >= 32)
+                onTriggered: {
+                    cloneDialog.error = "";
+                    page.backend.cloneStart(copyPicc.checked ? cloneDialog.keyHex(sourceKey, sourceIsPassword) : "");
+                }
+            },
+            Kirigami.Action {
+                visible: cloneDialog.step === "waitTarget"
+                text: qsTr("Copy now")
+                icon.name: "edit-copy"
+                enabled: !page.backend.busy && cloneDialog.target !== null && cloneDialog.target.state === "ready"
+                    && (!cloneDialog.needTargetKey || cloneDialog.keyHex(targetKey, targetIsPassword).length >= 16)
+                onTriggered: {
+                    cloneDialog.error = "";
+                    page.backend.cloneRun(cloneDialog.needTargetKey ? cloneDialog.keyHex(targetKey, targetIsPassword) : "", randomUid.checked);
+                }
+            },
+            Kirigami.Action {
+                visible: cloneDialog.step === "done"
+                text: qsTr("Done")
+                icon.name: "dialog-ok"
+                onTriggered: {
+                    page.backend.cloneFinish();
+                    cloneDialog.close();
+                }
+            }
+        ]
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            // Step 1: what is copied.
+            ColumnLayout {
+                visible: cloneDialog.step === ""
+                spacing: Kirigami.Units.largeSpacing
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("The original stays on the reader for now. Only an empty card is accepted as the new one (factory new or wiped with DESFireVault), so nothing else can be overwritten.")
+                }
+                QQC2.CheckBox {
+                    id: copyPicc
+                    Layout.fillWidth: true
+                    text: qsTr("Also copy the card protection (PICC master key and card settings)")
+                }
+                Kirigami.PasswordField {
+                    id: sourceKey
+                    visible: copyPicc.checked
+                    Layout.fillWidth: true
+                    placeholderText: sourceIsPassword.checked ? qsTr("Password of the original's PICC master key") : qsTr("PICC master key of the original (32 hex digits)")
+                }
+                QQC2.CheckBox {
+                    id: sourceIsPassword
+                    visible: copyPicc.checked
+                    text: qsTr("The original's key was derived from a password")
+                }
+            }
+            // Step 2: the new card.
+            ColumnLayout {
+                visible: cloneDialog.step === "waitTarget"
+                spacing: Kirigami.Units.largeSpacing
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font.bold: true
+                    color: cloneDialog.target && cloneDialog.target.state === "ready" ? Kirigami.Theme.positiveTextColor
+                        : cloneDialog.target && cloneDialog.target.state !== "original" ? Kirigami.Theme.negativeTextColor
+                        : Kirigami.Theme.textColor
+                    text: cloneDialog.targetText()
+                }
+                Kirigami.PasswordField {
+                    id: targetKey
+                    visible: cloneDialog.needTargetKey && cloneDialog.target !== null && cloneDialog.target.state === "ready"
+                    Layout.fillWidth: true
+                    placeholderText: targetIsPassword.checked ? qsTr("Password of the new card's PICC master key") : qsTr("Current PICC master key of the new card (hex)")
+                }
+                QQC2.CheckBox {
+                    id: targetIsPassword
+                    visible: targetKey.visible && cloneDialog.target && !cloneDialog.target.factoryKeyType
+                    text: qsTr("The new card's key was derived from a password")
+                }
+                QQC2.Label {
+                    visible: targetKey.visible && cloneDialog.target && cloneDialog.target.factoryKeyType
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    opacity: 0.8
+                    text: qsTr("A card in factory state has a DES key of 16 zero bytes (NXP data sheet): type 32 zeros if it was never changed. DESFireVault never tries it on its own.")
+                }
+                QQC2.CheckBox {
+                    id: randomUid
+                    visible: targetKey.visible && cloneDialog.source && cloneDialog.source.randomUid
+                    Layout.fillWidth: true
+                    text: qsTr("Switch the random UID on, like on the original (permanent, cannot be undone)")
+                }
+            }
+            // Step 3: done.
+            QQC2.Label {
+                visible: cloneDialog.step === "done"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("The copy is ready. Keep it somewhere safe, apart from the original. Put the original back on the reader now - with another card on it, the vault locks.")
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: cloneDialog.error.length > 0
+                type: Kirigami.MessageType.Error
+                text: cloneDialog.error
+            }
+        }
+    }
+
+    // "PIN on every unlock" for a security key, afterwards (issue #14).
+    Kirigami.PromptDialog {
+        id: keyPinDialog
+        property var target: null
+        property string error: ""
+        readonly property bool turnOn: target ? !target.pin : true
+        function ask(slot) {
+            target = slot;
+            error = "";
+            keyPinField.text = "";
+            open();
+            if (turnOn) keyPinField.forceActiveFocus();
+        }
+        function save() {
+            if (page.backend.busy || (turnOn && keyPinField.text.length < 4)) return;
+            error = "";
+            page.backend.setKeyPin(target.index, turnOn, turnOn ? keyPinField.text : "");
+        }
+        title: turnOn ? qsTr("Ask for the PIN on every unlock") : qsTr("Stop asking for the PIN")
+        subtitle: (turnOn
+            ? qsTr("Afterwards \"%1\" opens the vault only with its PIN and a touch. Someone who takes the key cannot use it without the PIN.")
+            : qsTr("Afterwards \"%1\" opens the vault with a touch alone, without its PIN."))
+            .arg(target ? target.title : "")
+            + "\n\n" + qsTr("Plug in this key (only this one). It is asked once now - touch it when it blinks.")
+        standardButtons: Kirigami.Dialog.Cancel
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        customFooterActions: [
+            Kirigami.Action {
+                text: keyPinDialog.turnOn ? qsTr("Switch the PIN on") : qsTr("Switch the PIN off")
+                icon.name: "auth-sim-locked"
+                enabled: !page.backend.busy && page.backend.fidoKeyPresent
+                    && (!keyPinDialog.turnOn || keyPinField.text.length >= 4)
+                onTriggered: keyPinDialog.save()
+            }
+        ]
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            Kirigami.PasswordField {
+                id: keyPinField
+                visible: keyPinDialog.turnOn
+                Layout.fillWidth: true
+                placeholderText: qsTr("Key PIN")
+                onAccepted: keyPinDialog.save()
+            }
+            QQC2.Label {
+                visible: !page.backend.fidoKeyPresent
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Kirigami.Theme.neutralTextColor
+                text: qsTr("Plug in a security key first.")
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: keyPinDialog.error.length > 0
+                type: Kirigami.MessageType.Error
+                text: keyPinDialog.error
             }
         }
     }

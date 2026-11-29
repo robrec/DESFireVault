@@ -134,7 +134,7 @@ Kirigami.ScrollablePage {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             opacity: 0.7
-            text: qsTr("✓ the card has it · ✗ not on this generation · \"used\" = DESFireVault makes use of it")
+            text: qsTr("✓ the card has it · ✗ not on this generation · \"used\" = DESFireVault makes use of it. The (i) button explains each feature.")
         }
         Repeater {
             model: page.info ? page.info.features : []
@@ -164,6 +164,16 @@ Kirigami.ScrollablePage {
                         font: Kirigami.Theme.smallFont
                         wrapMode: Text.WordWrap
                     }
+                }
+                QQC2.ToolButton {
+                    icon.name: "help-about"
+                    text: qsTr("What is this?")
+                    display: QQC2.AbstractButton.IconOnly
+                    visible: modelData.detail.length > 0
+                    checkable: true
+                    QQC2.ToolTip.text: modelData.detail
+                    QQC2.ToolTip.visible: hovered || checked
+                    QQC2.ToolTip.delay: 300
                 }
                 Kirigami.Chip {
                     visible: modelData.used

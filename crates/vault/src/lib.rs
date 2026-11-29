@@ -11,8 +11,8 @@ pub mod secmem;
 pub mod share;
 
 pub use card::{
-    CardState, Layout, Vault, cleanup_unfinished, create, create_with_threshold, probe, unlock,
-    unlock_factors, unlock_opened, unlock_with_dek,
+    Backup, CardState, CloneTarget, Layout, Vault, cleanup_unfinished, create,
+    create_with_threshold, probe, unlock, unlock_factors, unlock_opened, unlock_with_dek,
 };
 pub use entry::{Kind, Meta, Question};
 pub use header::{Factor, Header, Opened, SlotKind};
@@ -527,6 +527,184 @@ mod tests {
         };
         let v = unlock(&mut d, h, &Factor::Password(b"pw")).unwrap();
         assert!(v.agent_entries().is_empty());
+    }
+
+    #[test]
+    fn clone_to_an_empty_card_only() {
+        let rk = RecoveryKey::generate();
+        let mut a = MockCard::new(8192);
+        let mut v = {
+            let mut d = Desfire::new(&mut a);
+            let mut v = create_with_threshold(
+                &mut d,
+                &[
+                    (pw_slot(1), Factor::Password(b"pw")),
+                    (SlotKind::Recovery { salt: [2; 16] }, Factor::Recovery(&rk)),
+                ],
+                None,
+                2,
+            )
+            .unwrap();
+            v.add(Kind::Text, "wifi", b"hunter2", 1).unwrap();
+            v.set_slot_name(0, "home password").unwrap();
+            v.set_offline(true).unwrap();
+            v.save(&mut d).unwrap();
+            v
+        };
+
+        // Copy to an empty card: the same methods open it, everything kept.
+        let mut b = MockCard::new(8192);
+        {
+            let mut d = Desfire::new(&mut b);
+            assert!(matches!(
+                v.check_clone_target(&mut d).unwrap(),
+                CloneTarget::Ready { .. }
+            ));
+            v.clone_to(&mut d).unwrap();
+            let CardState::Vault(h) = probe(&mut d).unwrap() else {
+                panic!("vault expected on the copy")
+            };
+            assert_eq!(h.vault_id, v.header().vault_id);
+            let c = unlock_factors(&mut d, h, &[Factor::Password(b"pw"), Factor::Recovery(&rk)])
+                .unwrap();
+            assert_eq!(c.entries().len(), 1);
+            assert_eq!(c.reveal(c.entries()[0].id).unwrap().as_slice(), b"hunter2");
+            assert_eq!(c.slot_name(0), Some("home password"));
+            assert!(c.offline());
+            assert_eq!(c.threshold(), 2);
+            // Now it holds a vault: not a target any more.
+            assert!(matches!(
+                v.check_clone_target(&mut d).unwrap(),
+                CloneTarget::NotEmpty { applications: 1 }
+            ));
+            assert!(v.clone_to(&mut d).is_err());
+        }
+
+        // A card with someone else's application is refused untouched.
+        let mut other = MockCard::new(8192);
+        {
+            let mut d = Desfire::new(&mut other);
+            d.select_application(desfire::Aid::PICC).unwrap();
+            d.create_application(desfire::Aid(0x123456), 0x0F, 1)
+                .unwrap();
+            let free = d.free_memory().unwrap();
+            assert!(v.clone_to(&mut d).is_err());
+            assert_eq!(d.free_memory().unwrap(), free, "nothing written");
+        }
+
+        // Too small.
+        let mut small = MockCard::new(1024);
+        {
+            let mut d = Desfire::new(&mut small);
+            assert!(matches!(
+                v.check_clone_target(&mut d).unwrap(),
+                CloneTarget::TooSmall { .. }
+            ));
+        }
+
+        // The original still works.
+        let mut d = Desfire::new(&mut a);
+        v.add(Kind::Text, "only on a", b"x", 2).unwrap();
+        v.save(&mut d).unwrap();
+    }
+
+    #[test]
+    fn backup_file_restores_to_an_empty_card() {
+        let rk = RecoveryKey::generate();
+        let mut a = MockCard::new(8192);
+        let file = {
+            let mut d = Desfire::new(&mut a);
+            let mut v = create(
+                &mut d,
+                &[
+                    (pw_slot(1), Factor::Password(b"pw")),
+                    (SlotKind::Recovery { salt: [2; 16] }, Factor::Recovery(&rk)),
+                ],
+                None,
+            )
+            .unwrap();
+            v.add(Kind::Text, "wifi", b"hunter2", 1).unwrap();
+            v.set_slot_name(1, "paper").unwrap();
+            v.save(&mut d).unwrap();
+            v.backup()
+        };
+        // Damaged or foreign files are refused.
+        assert!(Backup::parse(b"hello").is_err());
+        let mut broken = file.clone();
+        broken[40] ^= 1;
+        assert!(Backup::parse(&broken).is_err(), "checksum");
+        assert!(Backup::parse(&file[..file.len() - 1]).is_err(), "cut off");
+
+        let b = Backup::parse(&file).unwrap();
+        // Wrong password: no vault.
+        assert!(b.header.find_slot(&Factor::Password(b"nope")).is_err());
+        let opened = b.header.find_slot(&Factor::Recovery(&rk)).unwrap();
+        let v = b.open(vec![opened]).unwrap();
+        assert_eq!(v.entries().len(), 1);
+        assert_eq!(v.slot_name(1), Some("paper"));
+
+        // Onto a new, empty card: opens with the password there.
+        let mut c = MockCard::new(8192);
+        let mut d = Desfire::new(&mut c);
+        v.clone_to(&mut d).unwrap();
+        let CardState::Vault(h) = probe(&mut d).unwrap() else {
+            panic!("vault expected")
+        };
+        let r = unlock(&mut d, h, &Factor::Password(b"pw")).unwrap();
+        assert_eq!(r.reveal(r.entries()[0].id).unwrap().as_slice(), b"hunter2");
+        // Not onto a card that is not empty.
+        assert!(v.clone_to(&mut d).is_err());
+    }
+
+    /// The published test vectors of docs/KRYPTO.md still open as documented.
+    #[test]
+    fn published_test_vectors() {
+        let rk = RecoveryKey::parse("HWOD-ATIE-N3UI-ZFPS-MFGE-FTGQ-UCAW-JMGJ-FV7A").unwrap();
+        let pw = Factor::Password(b"correct horse battery staple");
+        let b = Backup::parse(include_bytes!("../../../docs/vectors/single.dfvbak")).unwrap();
+        let v = b.open(vec![b.header.find_slot(&pw).unwrap()]).unwrap();
+        let e = v.entries();
+        assert_eq!(e.len(), 3);
+        assert_eq!(v.reveal(e[0].id).unwrap().as_slice(), &[0x7f; 16]);
+        assert_eq!(v.reveal(e[1].id).unwrap().as_slice(), b"TREZOR");
+        assert_eq!(
+            v.reveal(e[2].id).unwrap().as_slice(),
+            "Grüße – ünïcödé".as_bytes()
+        );
+        assert_eq!(v.slot_name(1), Some("paper in the drawer"));
+
+        let b = Backup::parse(include_bytes!("../../../docs/vectors/two-factor.dfvbak")).unwrap();
+        let p = b.header.find_slot(&pw).unwrap();
+        assert!(matches!(b.open(vec![p]), Err(Error::NeedSecondMethod)));
+        let v = b
+            .open(vec![
+                b.header.find_slot(&pw).unwrap(),
+                b.header.find_slot(&Factor::Recovery(&rk)).unwrap(),
+            ])
+            .unwrap();
+        assert_eq!(
+            v.reveal(v.entries()[0].id).unwrap().as_slice(),
+            b"needs both"
+        );
+    }
+
+    #[test]
+    fn rename_entry() {
+        let mut card = MockCard::new(8192);
+        let mut d = Desfire::new(&mut card);
+        let mut v = create(&mut d, &[(pw_slot(1), Factor::Password(b"pw"))], None).unwrap();
+        let id = v.add(Kind::Text, "old", b"x", 1).unwrap();
+        assert!(v.rename(id, "  ").is_err());
+        assert!(v.rename(id, &"x".repeat(65)).is_err());
+        assert!(v.rename(id + 1, "new").is_err());
+        v.rename(id, " new name ").unwrap();
+        v.save(&mut d).unwrap();
+        let CardState::Vault(h) = probe(&mut d).unwrap() else {
+            panic!()
+        };
+        let v = unlock(&mut d, h, &Factor::Password(b"pw")).unwrap();
+        assert_eq!(v.entries()[0].label, "new name");
+        assert_eq!(v.reveal(id).unwrap().as_slice(), b"x");
     }
 
     #[test]

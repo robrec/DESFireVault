@@ -230,6 +230,8 @@ mod tests {
             for f in v.features() {
                 assert!(cat.lookup(f.name, 0).is_some(), "feature {}", f.name);
                 assert!(cat.lookup(f.note, 0).is_some(), "note {}", f.note);
+                assert!(!f.detail.is_empty(), "no explanation for {}", f.name);
+                assert!(cat.lookup(f.detail, 0).is_some(), "detail {}", f.detail);
             }
             for n in v.security_notes() {
                 assert!(cat.lookup(n, 0).is_some(), "security note {n}");
@@ -241,8 +243,8 @@ mod tests {
     fn templates_fill_and_translate_values() {
         let cat = Catalogue::new(GERMAN);
         assert_eq!(
-            cat.lookup("144 of 256 bytes used", 0).unwrap(),
-            "144 von 256 Bytes belegt"
+            cat.lookup("112 of 256 bytes free", 0).unwrap(),
+            "112 von 256 Bytes frei"
         );
         assert_eq!(
             cat.lookup(

@@ -3,6 +3,8 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQuick.Dialogs
+import QtCore
 import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
@@ -27,6 +29,19 @@ Kirigami.ScrollablePage {
     Connections {
         target: page.backend
         function onFinished(op, ok, message) {
+            if (op === "restore") {
+                if (message === "pinRequired") {
+                    restoreDialog.needPin = true;
+                    restorePin.forceActiveFocus();
+                } else if (message === "passwordRequired") {
+                    restoreDialog.error = qsTr("This security key also needs the vault password.");
+                } else if (ok) {
+                    restoreDialog.close();
+                } else {
+                    restoreDialog.error = message;
+                }
+                return;
+            }
             if (op !== "create") return;
             if (message === "pinRequired") {
                 page.needPin = true;
@@ -42,7 +57,16 @@ Kirigami.ScrollablePage {
             Layout.fillWidth: true
             visible: page.backend.securityNotes.length > 0
             type: Kirigami.MessageType.Warning
-            text: page.backend.securityNotes
+            // Only the first sentence here; the card information explains
+            // the rest (issue #23).
+            text: page.backend.securityNotes.split("\n")[0]
+            actions: [
+                Kirigami.Action {
+                    text: qsTr("What this means")
+                    icon.name: "documentinfo"
+                    onTriggered: applicationWindow().showCardInfo()
+                }
+            ]
         }
 
         QQC2.Label {
@@ -166,6 +190,14 @@ Kirigami.ScrollablePage {
 
         QQC2.Button {
             Layout.alignment: Qt.AlignHCenter
+            text: qsTr("Restore from a backup …")
+            icon.name: "document-open"
+            enabled: !page.backend.busy
+            onClicked: restoreFileDialog.open()
+        }
+
+        QQC2.Button {
+            Layout.alignment: Qt.AlignHCenter
             text: qsTr("Create vault on this card")
             icon.name: "document-encrypt"
             enabled: page.ready && !page.backend.busy
@@ -173,6 +205,87 @@ Kirigami.ScrollablePage {
                 usePassword.checked ? password.text : "",
                 useKey.checked, pinOnUnlock.checked, twoFactor.checked,
                 useRecovery.checked, pinField.text)
+        }
+    }
+
+    // Restore a backup file onto this empty card (issue #18).
+    FileDialog {
+        id: restoreFileDialog
+        title: qsTr("Open a vault backup")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("DESFireVault backup (*.dfvbak)"), qsTr("All files (*)")]
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        onAccepted: restoreDialog.ask(selectedFile.toString())
+    }
+    Kirigami.Dialog {
+        id: restoreDialog
+        property string file: ""
+        property string error: ""
+        property bool needPin: false
+        function ask(url) {
+            file = url;
+            error = "";
+            needPin = false;
+            restorePassword.text = "";
+            restoreRecovery.text = "";
+            restorePin.text = "";
+            open();
+            restorePassword.forceActiveFocus();
+        }
+        function run() {
+            error = "";
+            page.backend.restoreBackup(file, restorePassword.text, restoreRecovery.text,
+                restoreKey.checked && page.backend.fidoKeyPresent, restorePin.text);
+        }
+        title: qsTr("Restore from a backup")
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        padding: Kirigami.Units.largeSpacing
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: [
+            Kirigami.Action {
+                text: qsTr("Restore onto this card")
+                icon.name: "document-import"
+                enabled: !page.backend.busy && (restorePassword.text.length > 0 || restoreRecovery.text.length > 0
+                    || (restoreKey.checked && page.backend.fidoKeyPresent))
+                onTriggered: restoreDialog.run()
+            }
+        ]
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Open the backup with its unlock methods (two for a two-factor vault). It is then written to this empty card - an exact copy of the vault at the time of the backup.")
+            }
+            Kirigami.PasswordField {
+                id: restorePassword
+                Layout.fillWidth: true
+                placeholderText: qsTr("Vault password")
+                onAccepted: restoreDialog.run()
+            }
+            QQC2.TextField {
+                id: restoreRecovery
+                Layout.fillWidth: true
+                placeholderText: qsTr("Recovery key")
+            }
+            QQC2.CheckBox {
+                id: restoreKey
+                text: page.backend.fidoKeyPresent ? qsTr("Use the plugged-in security key") : qsTr("Use a security key (plug it in)")
+                checked: page.backend.fidoKeyPresent
+            }
+            Kirigami.PasswordField {
+                id: restorePin
+                visible: restoreDialog.needPin
+                Layout.fillWidth: true
+                placeholderText: qsTr("Key PIN")
+                onAccepted: restoreDialog.run()
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: restoreDialog.error.length > 0
+                type: Kirigami.MessageType.Error
+                text: restoreDialog.error
+            }
         }
     }
 

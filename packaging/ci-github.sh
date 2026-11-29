@@ -16,13 +16,15 @@
 #   TAG            release tag, e.g. v1.1.0 (its Gitea release must exist)
 #   GH_REPO        owner/name on GitHub
 #   GH_DEPLOY_KEY  deploy key with write access (git push over SSH)
-#   GH_PUSH_TOKEN  fine-grained token, "Contents: Read and write" on that
-#                  repository (GitHub release and its files)
+#   GH_PUSH_TOKEN  optional: fine-grained token, "Contents: Read and write"
+#                  on that repository, for the GitHub release and its files.
+#                  Without it, snapshot and tag are pushed and the release is
+#                  skipped; a later run with the token adds it.
 #   API, TOKEN     Gitea API of this repository and a token to read it
 # Needs a clone with the tag (actions/checkout, fetch-depth: 0).
 
 set -euo pipefail
-for v in TAG GH_REPO GH_DEPLOY_KEY GH_PUSH_TOKEN API TOKEN; do
+for v in TAG GH_REPO GH_DEPLOY_KEY API TOKEN; do
     [ -n "${!v:-}" ] || { echo "$v is not set" >&2; exit 1; }
 done
 version="${TAG#v}"
@@ -53,10 +55,17 @@ done
 compgen -G "$work/assets/*.rpm" >/dev/null || { echo "the Gitea release has no RPMs" >&2; exit 1; }
 (cd "$work/assets" && sha256sum -c --quiet SHA256SUMS)
 # The token works for this repository (else stop before pushing).
-gh "$gh_api" > /dev/null
+if [ -n "${GH_PUSH_TOKEN:-}" ]; then
+    gh "$gh_api" > /dev/null || { echo "GH_PUSH_TOKEN does not give access to ${GH_REPO}" >&2; exit 1; }
+else
+    echo "::warning::GH_PUSH_TOKEN is not set: pushing snapshot and tag only, no GitHub release with the RPMs"
+fi
 
 # 2. Snapshot commit on top of the previous one.
-git fetch --quiet --tags origin
+# --force: actions/checkout replaces the checked-out annotated tag by a
+# lightweight one; without it git refuses to "clobber" it (and with
+# --quiet it did so silently, run #25).
+git fetch --force --tags origin
 tree=$(git rev-parse "refs/tags/${TAG}^{tree}")
 parent=""
 prev_version=""
@@ -73,20 +82,21 @@ if [ -n "$prev_version" ] && [ "$(printf '%s\n%s\n' "$prev_version" "$version" |
     exit 1
 fi
 
-# Changelog entries of the RPM spec since the previous snapshot (only the
-# version of each heading: the heading also names the packager).
-git show "refs/tags/${TAG}:packaging/desfirevault.spec" |
-    awk -v prev="$prev_version" '
-        /^%changelog/ { on = 1; next }
-        on && /^\* / { v = $NF; sub(/-[0-9]+$/, "", v); if (v == prev) exit; print "**" v "**"; next }
-        on { print }' > "$work/changes"
+# Copied before (a re-run, e.g. to add the release): the changes reach
+# back to the snapshot before this one.
+if [ -n "$prev_version" ] && [ "$prev_version" = "$version" ]; then
+    prev_version=$(git log -1 --format=%s "${parent}~1" 2>/dev/null | sed -n 's/^DESFireVault \([0-9][0-9.]*\)$/\1/p')
+fi
+# CHANGELOG.md sections since the previous snapshot (of the checked-out
+# tree: the pipeline's tag, or main for a later "GitHub copy" run).
+packaging/changelog.sh --release "$version" "$prev_version" > "$work/changes"
 
 if [ -n "$parent" ] && [ "$(git rev-parse "${parent}^{tree}")" = "$tree" ]; then
     commit="$parent"
     echo "GitHub's main already has the files of ${TAG}"
 else
     date=$(git log -1 --format=%aI "refs/tags/${TAG}")
-    msg=$(printf 'DESFireVault %s\n\nRelease snapshot, without the development history.\n\n%s\n' "$version" "$(cat "$work/changes")")
+    msg=$(printf 'DESFireVault %s\n\nRelease snapshot, without the development history.\n\n%s\n' "$version" "$(sed 's/^#* *//' "$work/changes")")
     commit=$(GIT_AUTHOR_NAME="DESFireVault release" GIT_AUTHOR_EMAIL="release@desfirevault.invalid" \
              GIT_COMMITTER_NAME="DESFireVault release" GIT_COMMITTER_EMAIL="release@desfirevault.invalid" \
              GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
@@ -94,14 +104,21 @@ else
 fi
 git push "$url" "${commit}:refs/heads/main" "${commit}:refs/tags/${TAG}"
 
-# 3. GitHub release with the files.
-if gh "${gh_api}/releases/tags/${TAG}" > /dev/null 2>&1; then
-    echo "GitHub release ${TAG} exists already; files not uploaded again"
-else
+# 3. GitHub release with the files (needs the token).
+release_body() {
+    local fpr
     fpr=$(gpg --with-colons --show-keys "$work/assets/RPM-GPG-KEY-desfirevault" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    body=$(printf 'DESFireVault %s.\n\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n\n### Changes\n%s\n' \
-        "$version" "$fpr" "$(cat "$work/changes")")
-    id=$(jq -n --arg tag "$TAG" --arg name "DESFireVault ${version}" --arg body "$body" \
+    printf 'DESFireVault %s.\n\n## Änderungen\n%s\n\n## Pakete\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
+        "$version" "$(cat "$work/changes")" "$fpr"
+}
+if [ -z "${GH_PUSH_TOKEN:-}" ]; then
+    echo "GitHub release skipped (no GH_PUSH_TOKEN); run \"GitHub copy\" with ${TAG} again once it is set"
+elif gh "${gh_api}/releases/tags/${TAG}" > "$work/gh-release.json" 2>/dev/null; then
+    echo "GitHub release ${TAG} exists already; files not uploaded again, changelog brought up to date"
+    rid=$(jq -r .id "$work/gh-release.json")
+    jq -n --arg body "$(release_body)" '{body: $body}' | gh -X PATCH "${gh_api}/releases/${rid}" -d @- > /dev/null
+else
+    id=$(jq -n --arg tag "$TAG" --arg name "DESFireVault ${version}" --arg body "$(release_body)" \
             '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}' |
          gh -X POST "${gh_api}/releases" -d @- | jq -r .id)
     for f in "$work/assets"/*; do

@@ -573,6 +573,77 @@ fn print_list(v: &Vault) {
     }
 }
 
+/// Write a backup file of the vault (issue #18): header and body, encrypted
+/// as on the card. Never overwrites an existing file.
+pub fn backup(port: &str, file: &str, recovery: bool) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut d = connect(port)?;
+    let v = unlock(&mut d, recovery)?;
+    let data = v.backup();
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)
+        .with_context(|| format!("creating {file} (an existing file is never overwritten)"))?;
+    f.write_all(&data)?;
+    f.sync_all()?;
+    eprintln!(
+        "Backup written to {file} ({} bytes, {} entries).",
+        data.len(),
+        v.entries().len()
+    );
+    eprintln!(
+        "It is encrypted like the card: it opens only with the vault's unlock methods.\n\
+         Keep it apart from the card - whoever has it can try to guess the password."
+    );
+    Ok(())
+}
+
+/// Put a backup file onto an empty card (factory new or wiped).
+pub fn restore(port: &str, file: &str, recovery: bool) -> Result<()> {
+    let data = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    let b = vault::Backup::parse(&data)?;
+    let slots: Vec<_> = b.header.slots.iter().map(|s| s.kind.label()).collect();
+    eprintln!(
+        "Backup of a vault with these unlock methods: {}{}",
+        slots.join(", "),
+        if b.header.threshold == 2 {
+            " (any two are needed)"
+        } else {
+            ""
+        }
+    );
+    let opened = gather(&b.header, usize::from(b.header.threshold), recovery)?;
+    if opened.is_empty() {
+        bail!("this vault opens with a security key: plug it in (or use --recovery)");
+    }
+    let v = b.open(opened)?;
+    eprintln!("Backup opened: {} entries.", v.entries().len());
+    let mut d = connect(port)?;
+    match v.check_clone_target(&mut d)? {
+        vault::CloneTarget::Ready { free } => {
+            eprintln!("The card on the reader is empty ({free} bytes free).")
+        }
+        vault::CloneTarget::NotEmpty { applications } => bail!(
+            "the card holds {applications} application(s); only an empty card is taken \
+             (wipe or format it with desfirevault first, or take a fresh card)"
+        ),
+        vault::CloneTarget::Hidden => bail!(
+            "the card hides its applications; format it with desfirevault first, or take a fresh card"
+        ),
+        vault::CloneTarget::TooSmall { free, needed } => {
+            bail!("the card has {free} bytes free, the vault needs {needed}")
+        }
+    }
+    if !confirm("Write the vault from the backup to this card?", "RESTORE")? {
+        bail!("aborted");
+    }
+    v.clone_to(&mut d)?;
+    eprintln!("Vault restored and verified by reading it back.");
+    Ok(())
+}
+
 /// The vault option "network off while open".
 pub fn set_offline(port: &str, on: bool, recovery: bool) -> Result<()> {
     let mut d = connect(port)?;
@@ -781,6 +852,16 @@ pub fn remove(port: &str, id: u32, recovery: bool) -> Result<()> {
     v.remove(id);
     v.save(&mut d)?;
     eprintln!("Removed.");
+    Ok(())
+}
+
+/// Give an entry a new label.
+pub fn rename(port: &str, id: u32, label: &str, recovery: bool) -> Result<()> {
+    let mut d = connect(port)?;
+    let mut v = unlock(&mut d, recovery)?;
+    v.rename(id, label)?;
+    v.save(&mut d)?;
+    eprintln!("Entry {id} renamed.");
     Ok(())
 }
 

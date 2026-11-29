@@ -50,6 +50,8 @@ pub mod qobject {
         #[qproperty(bool, network_off)]
         /// ... and something is connected to the internet again anyway.
         #[qproperty(bool, network_back)]
+        /// SSH agent mode: the vault is locked for reading (issue #17).
+        #[qproperty(bool, agent_active)]
         /// SSH keys of the open vault in the SSH agent right now ...
         #[qproperty(i32, agent_loaded)]
         /// ... and those that go in once the card is back on the reader.
@@ -58,11 +60,19 @@ pub mod qobject {
         #[qproperty(QString, agent_error)]
         /// Starts at login in the tray; closing the window then hides it.
         #[qproperty(bool, autostart)]
+        /// Cloning the vault: "", "waitTarget", "done"; JSON of the card on
+        /// the reader as target and of the original (see worker::View).
+        #[qproperty(QString, clone_step)]
+        #[qproperty(QString, clone_target_json)]
+        #[qproperty(QString, clone_source_json)]
         type Backend = super::BackendRust;
 
         /// Switch "start at login, in the tray"; empty or the problem.
         #[qinvokable]
         fn change_autostart(self: Pin<&mut Backend>, on: bool) -> QString;
+        /// The app's version (from Cargo).
+        #[qinvokable]
+        fn app_version(self: &Backend) -> QString;
         /// Started with `--tray`: keep the window hidden.
         #[qinvokable]
         fn start_hidden(self: &Backend) -> bool;
@@ -95,10 +105,17 @@ pub mod qobject {
         /// Vault option: switch the network off while this vault is open.
         #[qinvokable]
         fn change_offline_mode(self: Pin<&mut Backend>, on: bool);
-        /// SSH key entry `id` into the SSH agent while the vault is open and
-        /// the card is on the reader (stored in the vault).
+        /// SSH agent mode with SSH key entry `id` (locks the vault for
+        /// reading until `agent_stop`); in agent mode add / remove keys.
         #[qinvokable]
-        fn set_agent_entry(self: Pin<&mut Backend>, id: i32, on: bool);
+        fn agent_start(self: Pin<&mut Backend>, id: i32);
+        #[qinvokable]
+        fn agent_add(self: Pin<&mut Backend>, id: i32);
+        #[qinvokable]
+        fn agent_remove(self: Pin<&mut Backend>, id: i32);
+        /// End agent mode: keys out of the agent, the vault locks.
+        #[qinvokable]
+        fn agent_stop(self: Pin<&mut Backend>);
 
         /// Generate a recovery key for the next `create_vault`; returns its display form.
         #[qinvokable]
@@ -139,6 +156,9 @@ pub mod qobject {
         fn reveal(self: Pin<&mut Backend>, id: i32);
         #[qinvokable]
         fn remove_entry(self: Pin<&mut Backend>, id: i32);
+        /// New label for entry `id`.
+        #[qinvokable]
+        fn rename_entry(self: Pin<&mut Backend>, id: i32, label: &QString);
         #[qinvokable]
         fn wipe(self: Pin<&mut Backend>);
 
@@ -171,6 +191,35 @@ pub mod qobject {
         );
         #[qinvokable]
         fn remove_slot(self: Pin<&mut Backend>, index: i32);
+        /// Clone, step 1 (original on the reader). `source_key`: the
+        /// original's PICC master key (AES hex) to copy it too; empty: not.
+        #[qinvokable]
+        fn clone_start(self: Pin<&mut Backend>, source_key: &QString);
+        /// Clone, step 2 (new card on the reader). `target_key`: the new
+        /// card's current PICC master key (hex), needed if the key is copied.
+        #[qinvokable]
+        fn clone_run(self: Pin<&mut Backend>, target_key: &QString, random_uid: bool);
+        #[qinvokable]
+        fn clone_finish(self: Pin<&mut Backend>);
+        /// Save a backup file of the open vault (`file_url`: file:// URL
+        /// from the file dialog).
+        #[qinvokable]
+        fn export_backup(self: Pin<&mut Backend>, file_url: &QString);
+        /// Restore a backup file onto the empty card on the reader, opened
+        /// with these unlock methods (empty = not given).
+        #[qinvokable]
+        fn restore_backup(
+            self: Pin<&mut Backend>,
+            file_url: &QString,
+            password: &QString,
+            recovery: &QString,
+            use_key: bool,
+            pin: &QString,
+        );
+        /// "PIN on every unlock" on/off for security key slot `index`
+        /// (that key plugged in; empty `pin` = not given).
+        #[qinvokable]
+        fn set_key_pin(self: Pin<&mut Backend>, index: i32, on: bool, pin: &QString);
 
         /// Read everything about the card; answered by `card_info_ready`.
         #[qinvokable]
@@ -250,10 +299,14 @@ pub struct BackendRust {
     offline_mode: bool,
     network_off: bool,
     network_back: bool,
+    agent_active: bool,
     agent_loaded: i32,
     agent_waiting: i32,
     agent_error: QString,
     autostart: bool,
+    clone_step: QString,
+    clone_target_json: QString,
+    clone_source_json: QString,
     tx: Option<Sender<Cmd>>,
     pending_recovery: Option<RecoveryKey>,
 }
@@ -281,10 +334,14 @@ impl Default for BackendRust {
             offline_mode: false,
             network_off: false,
             network_back: false,
+            agent_active: false,
             agent_loaded: 0,
             agent_waiting: 0,
             agent_error: QString::default(),
             autostart: crate::autostart::enabled(),
+            clone_step: QString::default(),
+            clone_target_json: QString::default(),
+            clone_source_json: QString::default(),
             tx: None,
             pending_recovery: None,
         }
@@ -325,6 +382,32 @@ fn methods(
         use_key,
         pin: opt_secret(pin),
     }
+}
+
+/// A local path from a file:// URL of a file dialog (percent-decoded);
+/// anything else is taken as a path already.
+fn local_path(url: &str) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    let Some(rest) = url.strip_prefix("file://") else {
+        return url.into();
+    };
+    let b = rest.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("x"), 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    std::ffi::OsString::from_vec(out).into()
 }
 
 fn kind_from(s: &str) -> Option<Kind> {
@@ -376,7 +459,13 @@ impl qobject::Backend {
                     q.as_mut().set_offline_mode(v.offline_mode);
                     q.as_mut().set_network_off(v.network_off);
                     q.as_mut().set_network_back(v.network_back);
+                    q.as_mut().set_agent_active(v.agent_active);
                     q.as_mut().set_agent_loaded(v.agent_loaded);
+                    q.as_mut().set_clone_step(QString::from(v.clone_step));
+                    q.as_mut()
+                        .set_clone_target_json(QString::from(v.clone_target_json.as_str()));
+                    q.as_mut()
+                        .set_clone_source_json(QString::from(v.clone_source_json.as_str()));
                     q.as_mut().set_agent_waiting(v.agent_waiting);
                     q.as_mut()
                         .set_agent_error(QString::from(v.agent_error.as_str()));
@@ -643,6 +732,10 @@ impl qobject::Backend {
         }
     }
 
+    pub fn app_version(&self) -> QString {
+        QString::from(env!("CARGO_PKG_VERSION"))
+    }
+
     pub fn start_hidden(&self) -> bool {
         crate::autostart::start_hidden()
     }
@@ -663,9 +756,76 @@ impl qobject::Backend {
         self.send(Cmd::SetOffline(on));
     }
 
-    pub fn set_agent_entry(self: Pin<&mut Self>, id: i32, on: bool) {
+    pub fn rename_entry(self: Pin<&mut Self>, id: i32, label: &QString) {
         if let Ok(id) = u32::try_from(id) {
-            self.send(Cmd::SetAgent(id, on));
+            self.send(Cmd::RenameEntry(id, String::from(label)));
+        }
+    }
+
+    pub fn agent_start(self: Pin<&mut Self>, id: i32) {
+        if let Ok(id) = u32::try_from(id) {
+            self.send(Cmd::AgentStart(id));
+        }
+    }
+
+    pub fn agent_add(self: Pin<&mut Self>, id: i32) {
+        if let Ok(id) = u32::try_from(id) {
+            self.send(Cmd::AgentAdd(id));
+        }
+    }
+
+    pub fn agent_remove(self: Pin<&mut Self>, id: i32) {
+        if let Ok(id) = u32::try_from(id) {
+            self.send(Cmd::AgentRemove(id));
+        }
+    }
+
+    pub fn agent_stop(self: Pin<&mut Self>) {
+        self.send(Cmd::AgentStop);
+    }
+
+    pub fn clone_start(self: Pin<&mut Self>, source_key: &QString) {
+        self.send(Cmd::CloneStart {
+            source_key: opt_secret(source_key),
+        });
+    }
+
+    pub fn clone_run(self: Pin<&mut Self>, target_key: &QString, random_uid: bool) {
+        self.send(Cmd::CloneRun {
+            target_key: opt_secret(target_key),
+            random_uid,
+        });
+    }
+
+    pub fn clone_finish(self: Pin<&mut Self>) {
+        self.send(Cmd::CloneFinish);
+    }
+
+    pub fn export_backup(self: Pin<&mut Self>, file_url: &QString) {
+        self.send(Cmd::ExportBackup(local_path(&String::from(file_url))));
+    }
+
+    pub fn restore_backup(
+        self: Pin<&mut Self>,
+        file_url: &QString,
+        password: &QString,
+        recovery: &QString,
+        use_key: bool,
+        pin: &QString,
+    ) {
+        self.send(Cmd::RestoreBackup {
+            path: local_path(&String::from(file_url)),
+            methods: methods(password, recovery, use_key, pin),
+        });
+    }
+
+    pub fn set_key_pin(self: Pin<&mut Self>, index: i32, on: bool, pin: &QString) {
+        if let Ok(index) = usize::try_from(index) {
+            self.send(Cmd::SetKeyPin {
+                index,
+                on,
+                pin: opt_secret(pin),
+            });
         }
     }
 
@@ -740,5 +900,23 @@ impl qobject::Backend {
         self.send(Cmd::PiccFormat {
             current: secret(current),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_path;
+
+    #[test]
+    fn file_urls() {
+        assert_eq!(
+            local_path("file:///home/a/My%20Backups/vault%C3%A4.dfvbak"),
+            std::path::PathBuf::from("/home/a/My Backups/vaultä.dfvbak")
+        );
+        assert_eq!(local_path("/tmp/x"), std::path::PathBuf::from("/tmp/x"));
+        assert_eq!(
+            local_path("file:///tmp/100%"),
+            std::path::PathBuf::from("/tmp/100%")
+        );
     }
 }

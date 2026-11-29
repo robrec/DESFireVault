@@ -372,6 +372,28 @@ impl Vault {
         Ok(id)
     }
 
+    /// Give entry `id` a new label (issue #23); call [`Vault::save`].
+    pub fn rename(&mut self, id: u32, label: &str) -> Result<(), Error> {
+        let label = label.trim();
+        if label.is_empty() || label.len() > entry::MAX_LABEL {
+            return Err(Error::Invalid(format!(
+                "label must be 1..={} bytes",
+                entry::MAX_LABEL
+            )));
+        }
+        let i = self
+            .meta
+            .iter()
+            .position(|m| m.id == id)
+            .ok_or(Error::Invalid("no entry with this id".into()))?;
+        let old = std::mem::replace(&mut self.meta[i].label, label.to_string());
+        if self.sealed_size() > self.body_size as usize {
+            self.meta[i].label = old;
+            return Err(Error::Full);
+        }
+        Ok(())
+    }
+
     /// Remove an entry in memory; call [`Vault::save`] afterwards.
     pub fn remove(&mut self, id: u32) -> bool {
         let Some(i) = self.meta.iter().position(|m| m.id == id) else {
@@ -411,6 +433,8 @@ impl Vault {
             return Err(Error::Invalid("no such key slot".into()));
         }
         let kek = self.header.slot_kek(&kind, factor)?;
+        // The user's name for it stays (it hangs on the slot's parameters).
+        let name = self.slot_name(index).map(str::to_string);
         let mut h = self.header.clone();
         h.slots.remove(index);
         h.add_slot_with_kek(kind.clone(), &kek, &self.secret)?;
@@ -422,6 +446,11 @@ impl Vault {
         }
         self.header = h;
         self.remember_kek(&kind, &kek);
+        if let Some(name) = name {
+            let fp = fingerprint(&kind);
+            self.names.retain(|(f, _)| *f != fp);
+            self.names.push((fp, name));
+        }
         Ok(())
     }
 
@@ -800,7 +829,209 @@ pub fn create_with_threshold<T: Transport>(
     Ok(vault)
 }
 
-/// Card memory a vault with this layout needs (measured on EV3: application
+/// A card offered for a copy of the vault ([`Vault::clone_to`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneTarget {
+    /// No application on it (factory new or formatted) and memory enough.
+    Ready { free: u32 },
+    /// It holds applications: wipe or format it first, or take a fresh card.
+    NotEmpty { applications: usize },
+    /// Its application directory can only be read with its PICC key, so
+    /// what is on it is unknown.
+    Hidden,
+    /// Too little free memory for this vault.
+    TooSmall { free: u32, needed: u32 },
+}
+
+impl Vault {
+    /// Card memory a copy of this vault needs.
+    pub fn clone_needs(&self) -> u32 {
+        needed(Layout {
+            header: self.header_size,
+            body: self.body_size,
+        })
+    }
+
+    /// Look at the card `d` as a target for a copy: only an empty card
+    /// (no application at all) with enough memory is accepted, so nothing
+    /// else can be overwritten by mistake.
+    pub fn check_clone_target<T: Transport>(
+        &self,
+        d: &mut Desfire<T>,
+    ) -> Result<CloneTarget, Error> {
+        let needed = self.clone_needs();
+        retrying(d, |d| {
+            d.select_application(Aid::PICC)?;
+            let apps = match d.get_application_ids() {
+                Ok(a) => a,
+                Err(DfError::Status { sw2: 0xAE, .. }) => return Ok(CloneTarget::Hidden),
+                Err(e) => return Err(df(e)),
+            };
+            if !apps.is_empty() {
+                return Ok(CloneTarget::NotEmpty {
+                    applications: apps.len(),
+                });
+            }
+            let free = d.free_memory()?;
+            Ok(if free < needed {
+                CloneTarget::TooSmall { free, needed }
+            } else {
+                CloneTarget::Ready { free }
+            })
+        })
+    }
+
+    /// Write an exact copy of this vault to the empty card `d`: same
+    /// header (every unlock method, two-factor), same vault ID and keys,
+    /// same entries, names and options. Every unlock method then opens both
+    /// cards. Changes made later on one card do not reach the other.
+    /// Refuses any card that is not [`CloneTarget::Ready`].
+    pub fn clone_to<T: Transport>(&self, d: &mut Desfire<T>) -> Result<(), Error> {
+        match self.check_clone_target(d)? {
+            CloneTarget::Ready { .. } => {}
+            CloneTarget::NotEmpty { .. } => {
+                return Err(Error::Invalid(
+                    "the new card is not empty - wipe it with DESFireVault first (or format it), or take a fresh card".into(),
+                ));
+            }
+            CloneTarget::Hidden => {
+                return Err(Error::Invalid(
+                    "the new card hides its applications - format it with DESFireVault first, or take a fresh card".into(),
+                ));
+            }
+            CloneTarget::TooSmall { free, needed } => {
+                return Err(Error::Invalid(format!(
+                    "the new card has {free} bytes free, the vault needs {needed}"
+                )));
+            }
+        }
+        let (header_size, body_size) = (self.header_size, self.body_size);
+        retrying(d, |d| {
+            if !app_exists(d)? {
+                d.select_application(Aid::PICC)?;
+                d.create_application(active_aid(), KEY_SETTINGS, 3)?;
+            }
+            setup_app(d, &self.keys, header_size, body_size)
+        })?;
+        if let Err(e) = self.save(d) {
+            // Roll back as in create(): only we know the keys.
+            let _ = retrying(d, |d| {
+                if !app_exists(d)? {
+                    return Ok(());
+                }
+                d.select_application(active_aid())?;
+                d.authenticate(0, &self.keys.app)?;
+                d.delete_application(active_aid())?;
+                Ok(())
+            });
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
+// ---- Backup file (issue #18) ----------------------------------------------
+
+/// Start of a backup file; the last digit is the format version.
+const BACKUP_MAGIC: &[u8; 8] = b"DFVBAK01";
+
+/// A vault backup read from a file. Like the card it holds the header (the
+/// unlock methods) and the body, encrypted exactly as on the card: the file
+/// is worth as much as the card without its unlock methods. Open it with
+/// [`Backup::open`], then write it to an empty card with
+/// [`Vault::clone_to`].
+pub struct Backup {
+    pub header: Header,
+    header_size: u32,
+    body_size: u32,
+    sealed: Vec<u8>,
+}
+
+impl Vault {
+    /// This vault as a backup file: layout, header and body (sealed under
+    /// the vault's body key, as on the card) and a SHA-256 checksum that
+    /// catches a damaged or cut-off file (not a security feature: the
+    /// header and the body carry their own authentication).
+    pub fn backup(&self) -> Vec<u8> {
+        use sha2::{Digest, Sha256};
+        let header = self.header.encode();
+        let sealed = entry::seal_body(
+            &self.keys.body,
+            &self.header.vault_id,
+            &self.plain().encode(),
+        );
+        let mut o = BACKUP_MAGIC.to_vec();
+        o.extend_from_slice(&self.header_size.to_le_bytes());
+        o.extend_from_slice(&self.body_size.to_le_bytes());
+        o.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        o.extend_from_slice(&header);
+        o.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
+        o.extend_from_slice(&sealed);
+        let sum = Sha256::digest(&o);
+        o.extend_from_slice(&sum);
+        o
+    }
+}
+
+impl Backup {
+    /// Read a backup file (checks format and checksum, not the secrets).
+    pub fn parse(b: &[u8]) -> Result<Self, Error> {
+        use sha2::{Digest, Sha256};
+        if b.len() < BACKUP_MAGIC.len() + 16 + 32 || &b[..BACKUP_MAGIC.len()] != BACKUP_MAGIC {
+            return Err(Error::Invalid("not a DESFireVault backup file".into()));
+        }
+        let (data, sum) = b.split_at(b.len() - 32);
+        if Sha256::digest(data).as_slice() != sum {
+            return Err(Error::Invalid(
+                "the backup file is damaged (checksum)".into(),
+            ));
+        }
+        let mut r = crate::header::Reader {
+            b: &data[BACKUP_MAGIC.len()..],
+        };
+        let header_size = r.u32()?;
+        let body_size = r.u32()?;
+        let n = r.u32()? as usize;
+        let header_bytes = r.take(n)?;
+        let n = r.u32()? as usize;
+        let sealed = r.take(n)?.to_vec();
+        if !r.b.is_empty()
+            || header_bytes.len() > header_size as usize
+            || sealed.len() > body_size as usize
+        {
+            return Err(Error::Format("backup layout"));
+        }
+        Ok(Self {
+            header: Header::decode(header_bytes)?,
+            header_size,
+            body_size,
+            sealed,
+        })
+    }
+
+    /// Open the backup with unlock methods, as for a card (two for a
+    /// two-factor vault). The vault is not on any card yet.
+    pub fn open(&self, opened: Vec<Opened>) -> Result<Vault, Error> {
+        let secret = self.header.combine(&opened)?;
+        let keys = VaultKeys::derive(secret.dek(), &self.header.vault_id);
+        let mut v = vault_from_sealed(
+            self.header.clone(),
+            secret,
+            keys,
+            self.header_size,
+            self.body_size,
+            &self.sealed,
+        )?;
+        for o in &opened {
+            if let Some(kind) = v.header.slots.get(o.index).map(|s| s.kind.clone()) {
+                v.remember_kek(&kind, &o.kek);
+            }
+        }
+        Ok(v)
+    }
+}
+
+/// Card memory a vault with this layout needs (measured on EV3: application/// Card memory a vault with this layout needs (measured on EV3: application
 /// with 3 AES keys 96–128 bytes, backup file 2 × size + 32).
 fn needed(l: Layout) -> u32 {
     APP_OVERHEAD + 2 * l.header + 32 + 2 * l.body + 32
@@ -957,7 +1188,20 @@ fn unlock_with_secret<T: Transport>(
         let sealed = d.read_data(BODY_FILE, 0, len as u32, CommMode::Full)?;
         Ok((header_size, body_size, sealed))
     })?;
-    let plain = Plain::decode(&entry::open_body(&keys.body, &header.vault_id, &sealed)?)?;
+    vault_from_sealed(header, secret, keys, header_size, body_size, &sealed)
+}
+
+/// The open vault from its header, secret and sealed body (read from a card
+/// or from a backup file).
+fn vault_from_sealed(
+    header: Header,
+    secret: Secret,
+    keys: VaultKeys,
+    header_size: u32,
+    body_size: u32,
+    sealed: &[u8],
+) -> Result<Vault, Error> {
+    let plain = Plain::decode(&entry::open_body(&keys.body, &header.vault_id, sealed)?)?;
 
     let mut store = SealedStore::new();
     let mut meta = Vec::with_capacity(plain.entries.len());

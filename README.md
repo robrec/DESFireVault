@@ -5,19 +5,27 @@ Krypto-Master-Seeds – passwortverschlüsselt auf MIFARE-DESFire-Karten und
 DESFire-NFC-Implantaten. Gedacht als Backup oder, beim Implantat, als
 Tresor, den man immer dabei hat.
 
-> **Status:** Version 1.1 – CLI und KDE-App, DESFire EV2/EV3 (EV1 mit
-> Einschränkungen, noch nicht auf echter EV1 geprüft), Passwort,
+> **Status:** Version 1.2 – CLI und KDE-App, DESFire EV2/EV3 (EV1 mit
+> Einschränkungen, auf einem echten EV1-Keyfob geprüft), Passwort,
 > FIDO2-Security-Key per USB und Recovery-Key, Zwei-Faktor (2 von n),
 > Warnung vor Mitschauen, Netzwerk-Trennung und SSH-Agent als Opt-in, Start
 > im Tray. Junges Projekt: bitte vorerst **nur Test-Seeds** speichern.
 
-Konzept, Kryptographie und Kartenlayout: [DESIGN.md](DESIGN.md).
+Konzept und Entscheidungen: [DESIGN.md](DESIGN.md). Kryptographie und
+Datenformate byte-genau, für andere Werkzeuge und Auditoren:
+[docs/KRYPTO.md](docs/KRYPTO.md) (mit unabhängiger Referenzimplementierung
+`scripts/dfv_open.py` und Testvektoren). Welche Sicherheitsfunktionen
+DESFireVault nutzt und welche Kartentypen (DESFire EV1–EV3, zum Vergleich
+MIFARE Classic) sie können: [docs/SICHERHEITSFUNKTIONEN.md](docs/SICHERHEITSFUNKTIONEN.md).
+Speicherbedarf pro Eintrag und Funktion: Abschnitt „Speicherbedarf auf der
+Karte“ unten.
 
 ## Voraussetzungen
 
 - Linux (x86_64 oder aarch64), später Flipper One
 - Proxmark3 (getestet: Proxmark3 Easy 512 KB) mit **passender Firmware**, siehe unten
 - MIFARE DESFire EV2 oder EV3 (getestet: EV3 8K); EV1 mit Einschränkungen
+  (getestet: EV1-Keyfob 8K)
   (Hinweise werden angezeigt, siehe DESIGN.md)
 - Rust ≥ 1.85 (`rustup`) zum Selbstbauen
 - Zugriff auf den Proxmark3: die udev-Regel aus dem RPM gibt ihn dem
@@ -105,6 +113,12 @@ didn't help, wrong key?“ ab. Unsere nennt beide Schlüssel und prüft auch die
 Metadaten (`repo_gpgcheck=1`). `--overwrite` ersetzt eine schon angelegte
 Gitea-Repo-Datei.
 
+**Aktualisieren:** `sudo dnf upgrade --refresh desfirevault`. Ohne `--refresh`
+nimmt dnf zwischengespeicherte Repo-Daten; die Repo-Datei (ab dem nächsten
+Release nach 1.1.0) lässt sie nach einer Minute verfallen, ältere nach dnfs
+Standard von 48 Stunden. Eine schon angelegte Repo-Datei bekommt das mit
+`sudo dnf config-manager setopt gitea-bartzi-desfirevault.metadata_expire=1m`.
+
 Signierschlüssel: `packaging/RPM-GPG-KEY-desfirevault`, Fingerprint
 `93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`. Das Paket bringt eine
 udev-Regel mit, die dem angemeldeten Benutzer den Proxmark3 freigibt (keine
@@ -122,6 +136,15 @@ udev-Regel mit, die dem angemeldeten Benutzer den Proxmark3 freigibt (keine
     <td align="center"><img src="pictures/20-vault-multiple_entrys.png" width="260" alt="Entsperrter Tresor mit Einträgen"><br>Entsperrt: BIP39-Seed, SSH-Key und Passwort,<br>unten der belegte Platz auf der Karte</td>
   </tr>
 </table>
+
+**Demo-Video** (52 s): Karte auflegen, mit Passwort und Security-Key
+entsperren, Einträge, Menü und Tresor-Einstellungen. Oben steht die ganze Zeit
+die rote Warnung – der Bildschirm wird ja gerade aufgenommen
+(„Schutz vor Mitschauen“).
+
+<video src="pictures/demo.webm" poster="pictures/demo-poster.png" controls width="432">
+  <a href="pictures/demo.webm"><img src="pictures/demo-poster.png" width="432" alt="Demo-Video: DESFireVault entsperren und benutzen (Klick öffnet das Video)"></a>
+</video>
 
 ```sh
 desfirevault-gui            # bzw. ./target/release/desfirevault-gui
@@ -144,13 +167,35 @@ BIP39-Wortvorschlägen, Prüfung und Kontrollfragen. Ein offener Tresor bleibt
 offen, wenn die Karte kurz weg ist; Lesen und Schreiben warten auf sie.
 Gesperrt wird von Hand, nach 5 Minuten Inaktivität (nicht, solange SSH-Keys
 im Agent sind und die Karte aufliegt), bei gesperrtem Bildschirm und wenn
-eine andere Karte aufgelegt wird. Tray-Icon mit „Sperren“.
+eine andere Karte aufgelegt wird.
+
+**Tray-Symbol** – das Schild zeigt den Tresor, das Abzeichen den Rest; der
+Tooltip sagt es in Worten (dazu SSH-Keys im Agent, Netzwerk aus, Warnungen):
+
+| Symbol | Bedeutung |
+|---|---|
+| graues Schild, rotes ✕ | kein Leser angeschlossen |
+| graues Schild | Leser bereit, keine Karte |
+| graues Schild, blaues + | leere Karte – Tresor einrichten |
+| graues Schild, rotes ! | keine DESFire-Karte oder unfertige Einrichtung |
+| grünes Schild, geschlossenes Schloss | Tresor gesperrt, Karte liegt auf |
+| oranges Schild, offenes Schloss | Tresor entsperrt |
+| … mit grauem – | entsperrt, Karte gerade nicht auf dem Leser |
+| … mit rotem ! | entsperrt, aber Warnung (Mitschauen, wieder online, SSH-Agent-Problem) |
+
+Ist das Fenster nicht im Vordergrund, meldet die App per KDE-Benachrichtigung:
+Leser getrennt/angeschlossen, Karte aufgelegt (Klick öffnet das Fenster zum
+Entsperren), automatisch gesperrt, Netzwerk wieder da, SSH-Keys in den bzw.
+aus dem Agent, möglicher Zuschauer. Im Tray-Menü: Zeigen, Sperren, Beenden.
 
 Menü links:
 - **Tresor-Einstellungen:** Entsperrmethoden ansehen, benennen und entfernen,
   „Welcher Key ist das?“, Passwort ändern, Recovery-Key und weitere
   Security-Keys hinzufügen, Zwei-Faktor ein/aus (mit zwei Methoden bestätigt,
-  alle Methoden bleiben), Netzwerk trennen solange offen, Tresor löschen.
+  alle Methoden bleiben), PIN eines Security-Keys nachträglich an/aus,
+  auf eine zweite Karte kopieren, Backup in eine Datei, Netzwerk trennen
+  solange offen, Tresor löschen. Eine leere Karte lässt sich auch aus einer
+  Backup-Datei einrichten.
   SSH-Keys kommen per Schalter in der Eintragsliste in den SSH-Agent.
 - **Karteninformation:** Generation, Funktionen, Speicher, Echtheit (NXP).
 - **Karteneinstellungen:** PICC-Opt-ins mit Erklärung (Masterkey – zufällig,
@@ -158,6 +203,12 @@ Menü links:
   Anwendungen, zufällige UID, Formatieren). Wie aus dem Passwort der
   Schlüssel wird, steht für andere Werkzeuge in DESIGN.md.
 - **Bei der Anmeldung starten, im Tray** (s. unten).
+- **Über DESFireVault:** Version, Lizenz, Kontakt, Links zu Quellcode und
+  Dokumentation.
+
+Unten im Fenster zeigt eine Leiste Kartentyp, UID und freien Speicher.
+Einträge lassen sich umbenennen (Stift); vor dem Anzeigen eines BIP39-Seeds
+fragt die App ausdrücklich nach.
 
 Die App ist englisch und deutsch; sie folgt der Systemsprache
 (`LANGUAGE=de desfirevault-gui` zum Ausprobieren).
@@ -239,17 +290,24 @@ verhindert nur, dass es währenddessen abfließt.
 
 ### SSH-Keys im SSH-Agent
 
-Für SSH-Einträge gibt es in der Liste den Schalter „Im SSH-Agent verwenden“
-(gespeichert verschlüsselt im Tresor). Solange der Tresor offen ist **und die
-Karte aufliegt**, legt die App diese Keys in den laufenden SSH-Agent
-(`SSH_AUTH_SOCK`, unter Fedora/KDE der systemd-`ssh-agent`); `ssh`, `git`
-und alle anderen Programme können sie dann benutzen.
+Ein SSH-Key kommt **nur** in den laufenden SSH-Agent (`SSH_AUTH_SOCK`,
+unter Fedora/KDE der systemd-`ssh-agent`), wenn Sie ihn im entsperrten
+Tresor beim Eintrag starten: Button „In den SSH-Agent laden“. `ssh`, `git`
+und alle anderen Programme können ihn dann benutzen.
 
+- **Agent-Modus:** Ab diesem Moment ist der Tresor **zum Lesen gesperrt**.
+  Statt der Einträge zeigt die App die Seite „SSH-Agent“ mit den Namen der
+  SSH-Einträge – weitere Keys lassen sich dort hinzunehmen oder
+  herausnehmen, aber kein Geheimnis anzeigen, hinzufügen oder ändern; Tresor-
+  und Karteneinstellungen sind gesperrt. Das Tray-Symbol wird zum blauen
+  Schild mit Schlüssel.
+- **„SSH-Agent beenden“** nimmt alle Keys heraus und sperrt den Tresor; zum
+  Lesen muss er neu entsperrt werden.
 - **Karte weg** (etwa 10 s nicht erkannt, 5 Abfragen in Folge) → Keys raus aus
-  dem Agent; Karte wieder da → wieder rein. **Sperren** (von Hand,
-  Bildschirmsperre, andere Karte, Beenden) → Keys raus.
-- Solange Keys geladen sind und die Karte aufliegt, sperrt die App nicht nach
-  5 Minuten Inaktivität – die Karte auf dem Leser ist die Anwesenheit. Die
+  dem Agent, die Leseschranke bleibt; Karte wieder da → Keys wieder rein.
+  **Sperren** (von Hand, Bildschirmsperre, andere Karte, Beenden) → Keys raus.
+- Im Agent-Modus sperrt die App nicht nach 5 Minuten Inaktivität, solange die
+  Karte aufliegt – die Karte auf dem Leser ist die Anwesenheit. Die
   Bildschirmsperre sperrt weiterhin.
 - Keys mit Passphrase fragt `ksshaskpass` beim Laden ab (bei jedem Laden,
   also auch, wenn die Karte zurückkommt). Abbrechen lässt den Key draußen, bis
@@ -266,6 +324,52 @@ und alle anderen Programme können sie dann benutzen.
 damit signieren (so funktioniert jeder SSH-Agent), aber den Key nicht
 auslesen. Eine Bestätigung pro Benutzung (`ssh-add -c`) gibt es noch nicht.
 
+## Speicherbedarf auf der Karte
+
+Gemessen mit `cargo run -p vault --example sizes` (der echte Code gegen eine
+Software-Karte; der Wert „160 B frei nach dem Anlegen“ stimmt mit einer
+echten EV3 8K überein).
+
+**Die Anwendung** belegt beim Anlegen fast den ganzen freien Speicher, damit
+später nichts mehr wachsen muss: eine Header-Datei mit 768 B und eine
+Body-Datei, beide als Backup-Dateien (die Karte hält jede doppelt, für
+abrissfeste Schreibvorgänge), dazu rund 128 B für die Anwendung und 128 B
+Reserve.
+
+| Karte (freier Speicher) | Body (Platz für Einträge) |
+|---|---|
+| 8 KiB (8192 B) | 3168 B |
+| 4 KiB (4096 B) | 1120 B |
+| 2 KiB (2048 B) | zu klein für einen Tresor |
+
+**Im Body** (verschlüsselt) belegen:
+
+| Was | Bytes |
+|---|---|
+| Grundbedarf (Länge, Nonce, Tag, Kopf, Zähler) | 51 |
+| je Entsperrmethode (Schlüssel für Zwei-Faktor-Umschalten) | 64 |
+| Name einer Entsperrmethode | 33 + Länge des Namens |
+| je Eintrag Verwaltung | 16 + Länge der Bezeichnung |
+| BIP39-Seed 12 / 24 Wörter | 16 / 32 (als Entropie gespeichert) |
+| BIP39-Passphrase, Passwort, Notiz | Länge in UTF-8 |
+| SSH-Key Ed25519 / ECDSA P-256 | ≈ 400 / ≈ 505 (mit Passphrase ≈ 445 / ≈ 560) |
+| SSH-Key RSA 2048 / 3072 / 4096 | ≈ 1810 / ≈ 2590 / ≈ 3370 |
+| Optionen (Netzwerk aus) | 1 |
+
+Beispiele (gemessen, inklusive Verwaltung): BIP39-Seed mit 12 Wörtern und
+Bezeichnung „Ledger“ 38 B, mit 24 Wörtern 54 B; Passwort mit 16 Zeichen 36 B;
+Ed25519-Key 421 B; RSA-2048-Key 1833 B.
+
+**Was passt auf eine 8-KiB-Karte** mit Passwort und Recovery-Key (≈ 2990 B
+für Einträge)? Rund 55 BIP39-Seeds mit 24 Wörtern (oder 78 mit 12 Wörtern),
+oder 7 Ed25519-Keys, oder ein RSA-2048-Key und 20 Seeds mit 24 Wörtern. Ein RSA-4096-Key (≈ 3390 B) passt nicht;
+dafür Ed25519 nehmen. Die App zeigt unter der Eintragsliste, wie viel belegt
+ist.
+
+**Im Header** (768 B, öffentlich lesbar): Grundbedarf 24 B, Passwort 103 B,
+Recovery-Key 91 B, FIDO2-Key 109 B + Länge seiner Credential-ID. Damit
+passen Passwort, Recovery-Key und mehrere Security-Keys.
+
 ## Tresor benutzen (CLI)
 
 ```sh
@@ -280,6 +384,9 @@ desfirevault add --kind bip39 --label "Test" # Eintrag hinzufügen
 desfirevault list
 desfirevault show <id>
 desfirevault offline on                      # Netzwerk aus, solange ein Geheimnis angezeigt wird
+desfirevault rename 3 "Ledger cold"          # Eintrag umbenennen
+desfirevault backup ~/tresor.dfvbak          # Backup-Datei (verschlüsselt wie die Karte)
+desfirevault restore ~/tresor.dfvbak         # Backup auf eine leere Karte übertragen
 ```
 
 Geheimnisse, Passwörter und PINs werden immer verdeckt abgefragt, nie als
@@ -319,14 +426,22 @@ bauen und testen nur; ein Release entsteht ausschließlich durch einen Tag
 `v<version>` (passend zu `Cargo.toml`) und nur, wenn alle Tests grün sind
 (Details in DESIGN.md).
 
+Jede Version braucht einen Abschnitt in [CHANGELOG.md](CHANGELOG.md)
+(`## <Version> – <Datum>`); fehlt er, bricht die Pipeline beim Tag ab. Der
+Abschnitt steht dann im Gitea- und im GitHub-Release
+(`packaging/changelog.sh`).
+
 Kopie auf GitHub (privat, `robrec/DESFireVault`): Jedes Release `X.Y.0`
 kopiert die Pipeline nach dem Release dorthin – als **ein Commit pro Release
 ohne Entwicklungshistorie**, mit Tag und GitHub-Release samt signierten RPMs.
 Andere Versionen auf Wunsch: beim Start der Pipeline („Run workflow“) das
 Häkchen „github“ setzen, oder für ein schon erschienenes Release den Workflow
 „GitHub copy“ mit dem Tag starten. Secrets: `GH_DEPLOY_KEY` (Deploy-Key mit
-Schreibrecht), `GH_PUSH_TOKEN` (Fine-grained Token, „Contents: Read and
-write“, nur dieses Repo). Das GitHub-Repo muss beim ersten Mal leer sein.
+Schreibrecht; reicht für Stand und Tag), optional `GH_PUSH_TOKEN`
+(Fine-grained Token, „Contents: Read and write“, nur dieses Repo) für das
+GitHub-Release mit den RPMs – ohne ihn wird das Release übersprungen und
+kann später mit „GitHub copy“ nachgeholt werden. Das GitHub-Repo muss beim
+ersten Mal leer sein.
 
 ## Aufbau
 

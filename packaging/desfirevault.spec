@@ -48,6 +48,8 @@ Requires: systemd-udev
 Requires: kf6-kirigami
 Requires: kf6-qqc2-desktop-style
 Requires: qt6-qtdeclarative
+# Tray icons are SVG files.
+Requires: qt6-qtsvg
 # "Network off while the vault is open" switches networking with nmcli.
 Recommends: NetworkManager
 
@@ -97,6 +99,35 @@ install -Dm0644 packaging/70-desfirevault-proxmark3.rules %{buildroot}%{_udevrul
 %{_udevrulesdir}/70-desfirevault-proxmark3.rules
 
 %changelog
+* Sun Nov 29 2026 bartzi - 1.2.0-1
+- Version 1.2 (milestone v1.2): about page (#22); rename entries, warning
+  before a BIP39 seed is shown, footer with card type and free memory,
+  card features explained, better SSH icons (#23); GitHub copy fixed
+- Includes 1.1.4: copy to a second card (#15), SSH agent mode (#17),
+  backup file (#18), docs (#19, #20, #21)
+
+* Sun Nov 29 2026 bartzi - 1.1.4-1
+- Copy the vault to a second, empty card, optionally with the card
+  protection (#15); backup file and restore onto an empty card (#18)
+- SSH agent mode: keys loaded per entry, the vault is locked for reading
+  while the agent runs, own tray icon (#17)
+- Docs: cryptography and formats with a Python reference and test
+  vectors (#21), security features per card type (#20), memory use (#19)
+- Includes 1.1.3 (not released): PIN on every unlock switchable (#14)
+
+* Sun Nov 29 2026 bartzi - 1.1.3-1
+- Security keys: PIN on every unlock can be switched on and off
+  afterwards (#14); a slot's name stays when the password changes
+
+* Sun Nov 29 2026 bartzi - 1.1.2-1
+- "Touch your security key" and "Working with the card" show above open
+  dialogs (switching two-factor off seemed to do nothing) (#13)
+
+* Sun Nov 29 2026 bartzi - 1.1.1-1
+- Tray icon shows the state (reader, card, locked/unlocked, problems)
+  with a tooltip; KDE notifications while the window is not in front (#12)
+- dnf repository file: metadata expires after a minute
+
 * Sun Nov 29 2026 bartzi - 1.1.0-1
 - Version 1.1 (milestone v1.1): start at login, in the tray (#10);
   clearer change-password and rename dialogs in the vault settings (#9);

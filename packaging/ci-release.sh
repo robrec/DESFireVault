@@ -48,6 +48,9 @@ baseurl=${SERVER_URL}/api/packages/${OWNER}/rpm/desfirevault
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
+# New releases show up within a minute (dnf's default is 48 h); the
+# metadata is a few KiB, fetching it on every dnf run costs nothing.
+metadata_expire=1m
 gpgkey=${generic}/RPM-GPG-KEY-desfirevault ${SERVER_URL}/api/packages/${OWNER}/rpm/repository.key
 EOT
 publish_generic() {
@@ -74,9 +77,16 @@ done
 
 # Release.
 version=$(rpm -qp --qf '%{VERSION}' "$(ls dist/*.rpm | head -1)")
+# The changes of this version from CHANGELOG.md (without its heading).
+changes=$(packaging/changelog.sh --release "$version")
 fpr=$(gpg --with-colons --show-keys packaging/RPM-GPG-KEY-desfirevault | awk -F: '/^fpr/{print $10; exit}')
 body=$(cat <<EOT
 DESFireVault ${version} (${SHA:0:7}, pipeline run ${RUN}).
+
+## Änderungen
+${changes}
+
+## Pakete
 
 RPMs for Fedora (${arches}), signed with the key \`DESFireVault package signing\`
 (fingerprint \`${fpr}\`, attached as \`RPM-GPG-KEY-desfirevault\`).

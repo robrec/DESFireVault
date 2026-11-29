@@ -70,9 +70,15 @@ pub enum Cmd {
     OpenWithNetwork,
     /// The vault option "network off while open".
     SetOffline(bool),
-    /// Load SSH key entry `id` into the SSH agent while the vault is open
-    /// and the card is on the reader (stored in the vault).
-    SetAgent(u32, bool),
+    /// SSH agent mode (issue #17): load SSH key entry `id` into the agent
+    /// (only while the card is on the reader). From then on the vault is
+    /// locked for reading until the agent is ended.
+    AgentStart(u32),
+    /// In agent mode: one more key in, or one out.
+    AgentAdd(u32),
+    AgentRemove(u32),
+    /// End agent mode: keys out of the agent, the vault locks.
+    AgentStop,
     Create(CreateOpts),
     Add {
         kind: Kind,
@@ -81,6 +87,8 @@ pub enum Cmd {
     },
     Reveal(u32),
     Remove(u32),
+    /// New label for an entry (issue #23).
+    RenameEntry(u32, String),
     Wipe,
     /// Key slots (vault settings). All need the unlocked vault.
     SetPassword(Zeroizing<String>),
@@ -97,9 +105,40 @@ pub enum Cmd {
         pin: Option<Zeroizing<String>>,
     },
     RemoveSlot(usize),
+    /// Switch "PIN on every unlock" for security key slot `index`, with
+    /// that key plugged in (the PIN is needed to switch it on).
+    SetKeyPin {
+        index: usize,
+        on: bool,
+        pin: Option<Zeroizing<String>>,
+    },
     /// Switch two-factor on or off, confirmed by two methods; all stay.
     SetTwoFactor {
         on: bool,
+        methods: Methods,
+    },
+    /// Clone the open vault (issue #15). Step 1, with the original card on
+    /// the reader: remember its card settings; `source_key` (AES hex) is the
+    /// original's PICC master key if the card protection is to be copied
+    /// as well (checked on the original right away).
+    CloneStart {
+        source_key: Option<Zeroizing<String>>,
+    },
+    /// Step 2, with the new card on the reader: copy the vault; with
+    /// `target_key` (the new card's current PICC master key, hex) also the
+    /// PICC master key and settings, and the random UID if `random_uid`.
+    CloneRun {
+        target_key: Option<Zeroizing<String>>,
+        random_uid: bool,
+    },
+    /// Leave clone mode.
+    CloneFinish,
+    /// Write a backup file of the open vault (issue #18).
+    ExportBackup(std::path::PathBuf),
+    /// Open a backup file with unlock methods and write it to the empty
+    /// card on the reader; the vault is open afterwards.
+    RestoreBackup {
+        path: std::path::PathBuf,
         methods: Methods,
     },
     /// Read everything about the card (Info page).
@@ -173,12 +212,36 @@ pub struct View {
     pub network_off: bool,
     /// ... and something routes to the internet again anyway.
     pub network_back: bool,
+    /// SSH agent mode: the vault is locked for reading (issue #17).
+    pub agent_active: bool,
     /// SSH keys of this vault in the SSH agent right now.
     pub agent_loaded: i32,
     /// SSH keys that go into the agent once the card is back.
     pub agent_waiting: i32,
     /// Why a key could not go into the agent (empty: no problem).
     pub agent_error: String,
+    /// Cloning: "" (not), "waitTarget" (put the new card on), "done".
+    pub clone_step: &'static str,
+    /// JSON of the card on the reader as clone target: uid, state (ready,
+    /// notEmpty, hidden, tooSmall, notDesfire, original), free, needed,
+    /// applications, keyType, factoryKeyType. Empty while none is seen.
+    pub clone_target_json: String,
+    /// JSON of the original: protected (non-factory PICC key or settings),
+    /// keyType, settings, randomUid, copyPicc.
+    pub clone_source_json: String,
+}
+
+/// The original card while cloning.
+struct CloneJob {
+    source_uid: String,
+    settings: desfire::picc::KeySettings,
+    key_type: desfire::picc::PiccKeyType,
+    random_uid: bool,
+    /// The original's PICC master key (AES, hex), to put on the new card.
+    source_key: Option<Zeroizing<String>>,
+    /// UID of the card last checked as target, and whether it was ready.
+    target: Option<(String, bool)>,
+    done: bool,
 }
 
 /// Messages to the UI thread.
@@ -214,12 +277,16 @@ pub struct Worker {
     pending: Option<Vault>,
     /// Held while the network is down for the open vault.
     net: Option<netguard::Offline>,
+    /// SSH agent mode is on, with these entries chosen.
+    agent_active: bool,
+    agent_wanted: Vec<u32>,
     /// SSH keys this app put into the agent: entry id, public key, when.
     agent: Vec<(u32, Vec<u8>, Instant)>,
     /// Entries whose key could not be added (passphrase cancelled, ...):
     /// not tried again until the card comes back or the user asks again.
     agent_failed: Vec<u32>,
     agent_error: String,
+    clone: Option<CloneJob>,
     view: View,
     header: Option<vault::Header>,
     /// ATS of the current card (from anticollision).
@@ -272,9 +339,12 @@ impl Worker {
             vault: None,
             pending: None,
             net: None,
+            agent_active: false,
+            agent_wanted: Vec::new(),
             agent: Vec::new(),
             agent_failed: Vec::new(),
             agent_error: String::new(),
+            clone: None,
             view: View {
                 state: "noReader",
                 ..Default::default()
@@ -324,7 +394,7 @@ impl Worker {
                         // SSH keys in the agent with the card on the reader:
                         // the card is the presence, inactivity in the app
                         // does not lock (the screen lock still does).
-                        let agent_in_use = !self.agent.is_empty() && self.card_here_for_agent();
+                        let agent_in_use = self.agent_active && self.card_here_for_agent();
                         if self.last_activity.elapsed() > IDLE_LOCK && !agent_in_use
                             || idle_wall > IDLE_LOCK && !agent_in_use
                         {
@@ -343,8 +413,11 @@ impl Worker {
     }
 
     fn lock(&mut self, why: &str) {
+        self.clone = None;
         let was_open = self.vault.take().is_some() | self.pending.take().is_some();
-        // Keys out of the agent first.
+        // Keys out of the agent first; agent mode ends with the vault.
+        self.agent_active = false;
+        self.agent_wanted.clear();
         self.sync_agent();
         self.agent_failed.clear();
         // Secrets are gone; now the network may come back.
@@ -365,6 +438,7 @@ impl Worker {
         }
         self.net_view(&mut v);
         self.agent_view(&mut v);
+        self.clone_view(&mut v);
         self.emit_view(v);
     }
 
@@ -384,18 +458,257 @@ impl Worker {
         self.agent.iter().map(|(i, _, _)| *i).collect()
     }
 
+    /// Cloning: look at the card on the reader (the original or a target).
+    fn clone_poll(&mut self, uid: &str, fido: bool) {
+        let Some(job) = self.clone.as_ref() else {
+            return;
+        };
+        if job.done || job.target.as_ref().is_some_and(|(u, _)| u == uid) {
+            if let Some(p) = self.pm3.as_mut() {
+                p.drop_field();
+            }
+            return;
+        }
+        let json = if uid == job.source_uid {
+            format!("{{\"uid\":{},\"state\":\"original\"}}", json_str(uid))
+        } else {
+            let Some(pm3) = self.pm3.as_mut() else { return };
+            let mut d = Desfire::new(&mut *pm3);
+            let vault = self.vault.as_ref().expect("cloning needs the open vault");
+            let state = match d.card_version() {
+                Err(_) => "\"state\":\"notDesfire\"".to_string(),
+                Ok(ver) => {
+                    let kind = format!("MIFARE DESFire {}", ver.generation());
+                    let (key_type, factory) = match d.picc_key_settings() {
+                        Ok((_, kt)) => (kt.label(), kt == desfire::picc::PiccKeyType::Tdes),
+                        Err(_) => ("?", false),
+                    };
+                    let head = format!(
+                        "\"kind\":{},\"keyType\":{},\"factoryKeyType\":{factory},\"needed\":{}",
+                        json_str(&kind),
+                        json_str(key_type),
+                        vault.clone_needs()
+                    );
+                    match vault.check_clone_target(&mut d) {
+                        Ok(vault::CloneTarget::Ready { free }) => {
+                            format!("\"state\":\"ready\",\"free\":{free},{head}")
+                        }
+                        Ok(vault::CloneTarget::NotEmpty { applications }) => {
+                            format!("\"state\":\"notEmpty\",\"applications\":{applications},{head}")
+                        }
+                        Ok(vault::CloneTarget::Hidden) => format!("\"state\":\"hidden\",{head}"),
+                        Ok(vault::CloneTarget::TooSmall { free, .. }) => {
+                            format!("\"state\":\"tooSmall\",\"free\":{free},{head}")
+                        }
+                        Err(_) => return, // read error: try again next poll
+                    }
+                }
+            };
+            drop(d);
+            pm3.drop_field();
+            format!("{{\"uid\":{},{state}}}", json_str(uid))
+        };
+        let ready = json.contains("\"state\":\"ready\"");
+        if let Some(job) = self.clone.as_mut() {
+            job.target = Some((uid.to_string(), ready));
+        }
+        let mut v = self.view.clone();
+        v.clone_target_json = json;
+        v.fido_key_present = fido;
+        self.emit_view(v);
+    }
+
+    fn clone_start(&mut self, source_key: Option<Zeroizing<String>>) -> Result<String, String> {
+        if self.vault.is_none() {
+            return Err("The vault is locked.".into());
+        }
+        let uid = self.view.card_uid.clone();
+        let mut d = self.reconnect()?;
+        let (settings, key_type) = d.picc_key_settings().map_err(|e| e.to_string())?;
+        if let Some(k) = &source_key {
+            let key =
+                desfire::picc::PiccKey::from_hex(k, key_type == desfire::picc::PiccKeyType::Aes)
+                    .ok_or(
+                        "The PICC master key of the original is not valid hex of the right length.",
+                    )?;
+            if !matches!(key, desfire::picc::PiccKey::Aes(_)) {
+                return Err("Only an AES PICC master key is copied; the original still has the factory key type.".into());
+            }
+            match d.picc_authenticate(&key) {
+                Ok(_) => {}
+                Err(desfire::Error::Status { sw2: 0xAE, .. }) => {
+                    return Err("Wrong PICC master key for the original card.".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        drop(d);
+        // A random UID is 4 bytes starting with 0x08.
+        let random_uid = uid.len() == 8 && uid.starts_with("08");
+        self.clone = Some(CloneJob {
+            source_uid: uid,
+            settings,
+            key_type,
+            random_uid,
+            source_key,
+            target: None,
+            done: false,
+        });
+        Ok("Now take the original away and put the new card on the reader.".into())
+    }
+
+    fn clone_run(
+        &mut self,
+        target_key: Option<Zeroizing<String>>,
+        random_uid: bool,
+    ) -> Result<String, String> {
+        let job = self.clone.as_ref().ok_or("Start cloning first.")?;
+        let (target_uid, ready) = job
+            .target
+            .clone()
+            .ok_or("Put the new card on the reader.")?;
+        if !ready {
+            return Err("The card on the reader cannot take the copy.".into());
+        }
+        let copy_picc = job.source_key.clone();
+        let settings = job.settings;
+        let pm3 = self.pm3.as_mut().ok_or("No reader.")?;
+        let card = pm3.connect().map_err(|e| e.to_string())?;
+        if hex_upper(&card.uid) != target_uid {
+            return Err("The card on the reader changed - put the new card on again.".into());
+        }
+        let mut d = Desfire::new(&mut *pm3);
+        let vault = self.vault.as_ref().ok_or("The vault is locked.")?;
+        vault.clone_to(&mut d).map_err(|e| e.to_string())?;
+        let mut done = vec!["Vault copied to the new card and verified."];
+        if let Some(src) = copy_picc {
+            let cur = target_key.ok_or("Enter the current PICC master key of the new card.")?;
+            let (_, kt) = d.picc_key_settings().map_err(|e| e.to_string())?;
+            let cur = desfire::picc::PiccKey::from_hex(&cur, kt == desfire::picc::PiccKeyType::Aes)
+                .ok_or("The current PICC master key of the new card is not valid hex of the right length.")?;
+            match d.picc_authenticate(&cur) {
+                Ok(_) => {}
+                Err(desfire::Error::Status { sw2: 0xAE, .. }) => {
+                    return Err("The vault is on the new card, but its PICC master key was wrong - the card protection was not copied. Change it in the card settings.".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+            let Some(desfire::picc::PiccKey::Aes(new)) =
+                desfire::picc::PiccKey::from_hex(&src, true)
+            else {
+                return Err("The PICC master key of the original is not valid.".into());
+            };
+            d.picc_change_master_key(&new, 1)
+                .map_err(|e| e.to_string())?;
+            let new = desfire::picc::PiccKey::Aes(new);
+            d.picc_authenticate(&new).map_err(|_| {
+                "The new card does not accept the copied PICC master key - check it!".to_string()
+            })?;
+            done.push("PICC master key copied and verified.");
+            let (now, _) = d.picc_key_settings().map_err(|e| e.to_string())?;
+            if now.0 != settings.0 {
+                d.picc_authenticate(&new).map_err(|e| e.to_string())?;
+                d.picc_change_key_settings(settings)
+                    .map_err(|e| e.to_string())?;
+                done.push("Card settings copied.");
+            }
+            if random_uid {
+                d.picc_authenticate(&new).map_err(|e| e.to_string())?;
+                d.picc_enable_random_uid().map_err(|e| e.to_string())?;
+                done.push("Random UID switched on (permanent).");
+            }
+        }
+        drop(d);
+        pm3.drop_field();
+        if let Some(job) = self.clone.as_mut() {
+            job.done = true;
+        }
+        Ok(done.iter().map(|m| tr(m)).collect::<Vec<_>>().join(" "))
+    }
+
+    fn export_backup(&mut self, path: &std::path::Path) -> Result<String, String> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let v = self.vault.as_ref().ok_or("The vault is locked.")?;
+        let data = v.backup();
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        // An existing file keeps its mode on open: make it private too.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .and_then(|_| f.write_all(&data))
+            .and_then(|_| f.sync_all())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(format!("Backup saved: {}", path.display()))
+    }
+
+    fn restore_backup(&mut self, path: &std::path::Path, m: Methods) -> Result<String, String> {
+        if self.vault.is_some() || self.pending.is_some() {
+            return Err("Lock the open vault first.".into());
+        }
+        let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let b = vault::Backup::parse(&data).map_err(|e| e.to_string())?;
+        let opened = self.prove(&b.header, m)?;
+        let v = b.open(opened).map_err(|e| match e {
+            vault::Error::NeedSecondMethod => {
+                "This vault needs two unlock methods - add a second one.".to_string()
+            }
+            e => e.to_string(),
+        })?;
+        let mut d = self.reconnect()?;
+        v.clone_to(&mut d).map_err(|e| e.to_string())?;
+        drop(d);
+        let n = v.entries().len();
+        self.vault = Some(v);
+        Ok(format!("Vault restored from the backup - {n} entries."))
+    }
+
+    /// The clone fields of the view.
+    fn clone_view(&self, v: &mut View) {
+        match &self.clone {
+            None => {
+                v.clone_step = "";
+                v.clone_target_json.clear();
+                v.clone_source_json.clear();
+            }
+            Some(job) => {
+                v.clone_step = if job.done { "done" } else { "waitTarget" };
+                let protected = job.key_type != desfire::picc::PiccKeyType::Tdes
+                    || job.settings.0 != desfire::picc::KeySettings::FACTORY.0
+                    || job.random_uid;
+                v.clone_source_json = format!(
+                    "{{\"protected\":{protected},\"keyType\":{},\"settings\":\"{:02X}\",\"randomUid\":{},\"copyPicc\":{}}}",
+                    json_str(job.key_type.label()),
+                    job.settings.0,
+                    job.random_uid,
+                    job.source_key.is_some()
+                );
+                if job.target.is_none() {
+                    v.clone_target_json.clear();
+                } else {
+                    v.clone_target_json = self.view.clone_target_json.clone();
+                }
+            }
+        }
+    }
+
     /// Publish the open vault (also without the card on the reader, when
     /// the refresh after the command cannot read it).
     fn show_open_vault(&mut self) {
         let mut v = self.view.clone();
         if let Some(vault) = &self.vault {
             v.state = "unlocked";
-            v.entries_json = entries_json(vault, &self.agent_ids());
+            v.entries_json = entries_json(vault, &self.agent_wanted, &self.agent_ids());
             v.capacity = capacity(vault);
             v.slots_json = slots_json(vault.header(), Some(vault));
         }
         self.net_view(&mut v);
         self.agent_view(&mut v);
+        self.clone_view(&mut v);
         self.emit_view(v);
     }
 
@@ -415,7 +728,7 @@ impl Worker {
             self.agent_failed.clear();
         }
         let wanted: Vec<u32> = match &self.vault {
-            Some(v) if card_here => v.agent_entries(),
+            Some(_) if card_here && self.agent_active => self.agent_wanted.clone(),
             _ => Vec::new(),
         };
         let before = (self.agent.len(), self.agent_error.clone());
@@ -457,19 +770,50 @@ impl Worker {
         if before != after || self.view.agent_waiting != self.agent_waiting_count() {
             let mut v = self.view.clone();
             self.agent_view(&mut v);
+            self.clone_view(&mut v);
             self.emit_view(v);
         }
     }
 
     fn agent_waiting_count(&self) -> i32 {
-        match &self.vault {
-            Some(v) => v
-                .agent_entries()
-                .iter()
-                .filter(|id| !self.agent.iter().any(|(i, _, _)| i == *id))
-                .count() as i32,
-            None => 0,
+        if self.vault.is_none() || !self.agent_active {
+            return 0;
         }
+        self.agent_wanted
+            .iter()
+            .filter(|id| !self.agent.iter().any(|(i, _, _)| i == *id))
+            .count() as i32
+    }
+
+    /// Agent mode on, or one more key chosen.
+    fn agent_choose(&mut self, id: u32, start: bool) -> Result<String, String> {
+        let v = self.vault.as_ref().ok_or("The vault is locked.")?;
+        let label = v
+            .entries()
+            .iter()
+            .find(|m| m.id == id && m.kind == Kind::SshKey)
+            .map(|m| m.label.clone())
+            .ok_or("Only SSH keys go into the SSH agent.")?;
+        if !start && !self.agent_active {
+            return Err("Start the SSH agent from an SSH entry first.".into());
+        }
+        self.agent_active = true;
+        self.agent_failed.retain(|x| *x != id);
+        self.agent_error.clear();
+        if !self.agent_wanted.contains(&id) {
+            self.agent_wanted.push(id);
+        }
+        self.sync_agent();
+        if !self.agent_error.is_empty() {
+            return Err(self.agent_error.clone());
+        }
+        Ok(if self.agent.iter().any(|(i, _, _)| *i == id) {
+            format!(
+                "SSH key \"{label}\" is in the SSH agent. The vault is locked for reading while the agent runs."
+            )
+        } else {
+            format!("SSH key \"{label}\" goes into the SSH agent once the card is on the reader.")
+        })
     }
 
     /// Put one SSH key entry into the agent; returns its public key.
@@ -499,8 +843,9 @@ impl Worker {
     /// The SSH agent fields of the view.
     fn agent_view(&self, v: &mut View) {
         if let Some(vault) = &self.vault {
-            v.entries_json = entries_json(vault, &self.agent_ids());
+            v.entries_json = entries_json(vault, &self.agent_wanted, &self.agent_ids());
         }
+        v.agent_active = self.agent_active && self.vault.is_some();
         v.agent_loaded = self.agent.len() as i32;
         v.agent_waiting = self.agent_waiting_count();
         v.agent_error = tr(&self.agent_error);
@@ -651,6 +996,10 @@ impl Worker {
         self.misses = 0;
         self.ats = card.ats.clone();
         let uid = hex_upper(&card.uid);
+        if self.clone.is_some() && self.vault.is_some() {
+            self.clone_poll(&uid, fido);
+            return;
+        }
         if uid != self.view.card_uid {
             // A different card: forget everything about the previous one,
             // so nothing can be written to the wrong card.
@@ -734,6 +1083,7 @@ impl Worker {
         // The entries (with their SSH agent state) come from agent_view.
         self.net_view(&mut v);
         self.agent_view(&mut v);
+        self.clone_view(&mut v);
         self.emit_view(v);
     }
 
@@ -787,6 +1137,31 @@ impl Worker {
     }
 
     fn handle(&mut self, cmd: Cmd) {
+        // SSH agent mode: the vault is locked for reading and changing; only
+        // the agent commands, locking and the read-only card info go through
+        // (the UI hides the rest; this is the second line of defence).
+        if self.agent_active
+            && !matches!(
+                cmd,
+                Cmd::Lock
+                    | Cmd::AgentStart(_)
+                    | Cmd::AgentAdd(_)
+                    | Cmd::AgentRemove(_)
+                    | Cmd::AgentStop
+                    | Cmd::CardInfo
+            )
+        {
+            self.finished(
+                "agent",
+                Err("The SSH agent is running: the vault is locked for reading. End the SSH agent first.".into()),
+            );
+            return;
+        }
+        let cmd_start = match &cmd {
+            Cmd::AgentStart(_) => Some(true),
+            Cmd::AgentAdd(_) => Some(false),
+            _ => None,
+        };
         match cmd {
             Cmd::Lock => self.lock("Vault locked."),
             Cmd::ConfirmOffline => {
@@ -817,31 +1192,20 @@ impl Worker {
                 self.show_open_vault();
                 self.finished("offline", r);
             }
-            Cmd::SetAgent(id, on) => {
-                self.agent_failed.retain(|x| *x != id);
-                self.agent_error.clear();
-                let r = self.with_vault(|v, d| {
-                    let before = v.agent_entries();
-                    v.set_agent(id, on).map_err(|e| e.to_string())?;
-                    if let Err(e) = v.save(d) {
-                        // Not saved: the card keeps the old choice.
-                        for x in v.agent_entries() {
-                            let _ = v.set_agent(x, before.contains(&x));
-                        }
-                        let _ = v.set_agent(id, before.contains(&id));
-                        return Err(e.to_string());
-                    }
-                    Ok(if on {
-                        "Saved. The SSH key goes into the SSH agent while the vault is open and the card is on the reader."
-                    } else {
-                        "Saved. The SSH key is no longer put into the SSH agent."
-                    }
-                    .to_string())
-                });
-                self.sync_agent();
+            Cmd::AgentStart(id) | Cmd::AgentAdd(id) => {
+                let start = matches!(cmd_start, Some(true));
+                let r = self.agent_choose(id, start);
                 self.show_open_vault();
                 self.finished("agent", r);
             }
+            Cmd::AgentRemove(id) => {
+                self.agent_wanted.retain(|x| *x != id);
+                self.agent_failed.retain(|x| *x != id);
+                self.sync_agent();
+                self.show_open_vault();
+                self.finished("agent", Ok("SSH key taken out of the agent.".into()));
+            }
+            Cmd::AgentStop => self.lock("SSH agent ended - vault locked."),
             Cmd::SetOffline(on) => {
                 let before = self.vault.as_ref().is_some_and(Vault::offline);
                 let r = self.with_vault(|v, d| {
@@ -890,6 +1254,24 @@ impl Worker {
                 });
                 self.finished("add", r);
             }
+            Cmd::RenameEntry(id, label) => {
+                let r = self.with_vault(|v, d| {
+                    let old = v
+                        .entries()
+                        .iter()
+                        .find(|m| m.id == id)
+                        .map(|m| m.label.clone())
+                        .ok_or("No entry with this id.")?;
+                    v.rename(id, &label).map_err(|e| e.to_string())?;
+                    if let Err(e) = v.save(d) {
+                        let _ = v.rename(id, &old);
+                        return Err(e.to_string());
+                    }
+                    Ok("Entry renamed and saved.".to_string())
+                });
+                self.show_open_vault();
+                self.finished("rename", r);
+            }
             Cmd::Remove(id) => {
                 let r = self.with_vault(|v, d| {
                     if !v.remove(id) {
@@ -923,6 +1305,30 @@ impl Worker {
                 }
                 None => self.finished("reveal", Err("The vault is locked.".into())),
             },
+            Cmd::CloneStart { source_key } => {
+                let r = self.clone_start(source_key);
+                self.finished("clone", r);
+            }
+            Cmd::CloneRun {
+                target_key,
+                random_uid,
+            } => {
+                let r = self.clone_run(target_key, random_uid);
+                self.finished("clone", r);
+            }
+            Cmd::ExportBackup(path) => {
+                let r = self.export_backup(&path);
+                self.finished("backup", r);
+            }
+            Cmd::RestoreBackup { path, methods } => {
+                let r = self.restore_backup(&path, methods);
+                self.finished("restore", r);
+            }
+            Cmd::CloneFinish => {
+                self.clone = None;
+                // Back to normal: a card other than the vault's locks it at
+                // the next poll, as always.
+            }
             Cmd::CardInfo => {
                 let r = self.card_info();
                 match r {
@@ -1024,6 +1430,10 @@ impl Worker {
                 };
                 self.finished("slots", r);
             }
+            Cmd::SetKeyPin { index, on, pin } => {
+                let r = self.set_key_pin(index, on, pin.as_deref().map(|p| p.as_str()));
+                self.finished("slots", r);
+            }
             Cmd::RenameSlot(index, name) => {
                 let r = self.with_vault(|v, d| {
                     v.change_slots(d, |v| v.set_slot_name(index, &name))
@@ -1083,14 +1493,20 @@ impl Worker {
             let mut v = self.view.clone();
             self.net_view(&mut v);
             self.agent_view(&mut v);
+            self.clone_view(&mut v);
             self.emit_view(v);
         }
-        // Refresh the view after every command.
+        // Refresh the view after every command - only from the card the
+        // view is about (while cloning, the new card may be on the reader).
         let uid = self.view.card_uid.clone();
         let fido = self.view.fido_key_present;
-        if !uid.is_empty() {
+        if self.clone.is_some() {
+            let mut v = self.view.clone();
+            self.clone_view(&mut v);
+            self.emit_view(v);
+        } else if !uid.is_empty() {
             if let Some(p) = self.pm3.as_mut() {
-                if p.connect().is_ok() {
+                if p.connect().is_ok_and(|c| hex_upper(&c.uid) == uid) {
                     self.refresh(&uid, fido);
                 }
             }
@@ -1190,6 +1606,45 @@ impl Worker {
         }
         c.on_touch_needed(self.touch_cb());
         Ok(c)
+    }
+
+    /// Switch "PIN on every unlock" for security key slot `index`: the
+    /// key answers with its other secret, the slot is written anew (name
+    /// and position stay).
+    fn set_key_pin(&mut self, index: usize, on: bool, pin: Option<&str>) -> Result<String, String> {
+        let header = self
+            .vault
+            .as_ref()
+            .ok_or("The vault is locked.")?
+            .header()
+            .clone();
+        let mut c = self.usb_key()?;
+        let token = if on {
+            let pin = pin.ok_or("pinRequired")?;
+            Some(c.pin_token(pin).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let slot = match vault::fido::set_pin_required(&mut c, &header, index, on, token.as_ref()) {
+            Ok(s) => s,
+            Err(vault::Error::Fido(fido2::Error::NoCredential)) => {
+                return Err("The plugged-in key is not the key of this entry.".into());
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        drop(c);
+        self.with_vault(|v, d| {
+            v.change_slots(d, |v| {
+                v.replace_slot(index, slot.kind.clone(), &slot.factor())
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(if on {
+                "PIN on every unlock is on for this key."
+            } else {
+                "This key opens the vault with a touch, without its PIN."
+            }
+            .to_string())
+        })
     }
 
     /// Check every presented method against the vault's slots.
@@ -1535,8 +1990,15 @@ fn slots_json(h: &vault::Header, vault: Option<&Vault>) -> String {
                 Some(n) => n.to_string(),
                 None => title,
             };
+            let pin = matches!(
+                s.kind,
+                SlotKind::Fido2 {
+                    pin_required: true,
+                    ..
+                }
+            );
             format!(
-                "{{\"index\":{i},\"kind\":{},\"title\":{},\"detail\":{},\"named\":{}}}",
+                "{{\"index\":{i},\"kind\":{},\"title\":{},\"detail\":{},\"named\":{},\"pin\":{pin}}}",
                 json_str(kind),
                 json_str(&if name.is_some() { title } else { tr(&title) }),
                 json_str(&tr(&detail)),
@@ -1547,8 +2009,7 @@ fn slots_json(h: &vault::Header, vault: Option<&Vault>) -> String {
     format!("[{}]", items.join(","))
 }
 
-fn entries_json(v: &Vault, in_agent: &[u32]) -> String {
-    let agent = v.agent_entries();
+fn entries_json(v: &Vault, agent: &[u32], in_agent: &[u32]) -> String {
     let items: Vec<String> = v
         .entries()
         .iter()
@@ -1570,7 +2031,7 @@ fn entries_json(v: &Vault, in_agent: &[u32]) -> String {
 
 fn capacity(v: &Vault) -> String {
     let (cap, used) = v.capacity();
-    tr(&format!("{used} of {cap} bytes used"))
+    tr(&format!("{} of {cap} bytes free", cap.saturating_sub(used)))
 }
 
 /// Spawn the worker; returns the command channel.
@@ -1598,11 +2059,12 @@ fn report_json(r: &desfire::picc::CardReport, uid: &[u8], ats: &[u8]) -> String 
         .iter()
         .map(|f| {
             format!(
-                "{{\"name\":{},\"available\":{},\"used\":{},\"note\":{}}}",
+                "{{\"name\":{},\"available\":{},\"used\":{},\"note\":{},\"detail\":{}}}",
                 json_str(&tr(f.name)),
                 b(f.available),
                 b(f.used),
-                json_str(&tr(f.note))
+                json_str(&tr(f.note)),
+                json_str(&tr(f.detail))
             )
         })
         .collect();

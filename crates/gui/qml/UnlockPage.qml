@@ -81,7 +81,16 @@ Kirigami.ScrollablePage {
             Layout.preferredWidth: column.controlWidth
             visible: page.backend.securityNotes.length > 0
             type: Kirigami.MessageType.Warning
-            text: page.backend.securityNotes
+            // Only the first sentence here; the card information explains
+            // the rest (issue #23).
+            text: page.backend.securityNotes.split("\n")[0]
+            actions: [
+                Kirigami.Action {
+                    text: qsTr("What this means")
+                    icon.name: "documentinfo"
+                    onTriggered: applicationWindow().showCardInfo()
+                }
+            ]
         }
 
         QQC2.Label {

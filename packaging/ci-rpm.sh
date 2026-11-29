@@ -16,6 +16,8 @@ if [[ "$ref" == refs/tags/v* ]]; then
         echo "Tag ${ref_name} does not match version ${version} in Cargo.toml" >&2
         exit 1
     fi
+    # No release without its CHANGELOG.md section (fails here, before the build).
+    packaging/changelog.sh "$version" > /dev/null
 fi
 
 packaging/build-rpm.sh "$run"
