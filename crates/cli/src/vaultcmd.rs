@@ -464,12 +464,15 @@ pub fn two_factor(port: &str, on: bool, recovery: bool) -> Result<()> {
             match &h.slots[i].kind {
                 SlotKind::Password { .. } => opened.push(password_proof(&h, "Password: ")?),
                 SlotKind::Recovery { .. } => opened.push(recovery_proof(&h, "Recovery key: ")?),
-                SlotKind::Fido2 { .. } => {
+                SlotKind::Fido2 { .. } | SlotKind::Fido2Registered { .. } => {
                     line("Plug in that security key (only it), then press Enter ... ")?;
                     if let Some(o) = key_proof(&h)? {
                         opened.push(o);
                     }
                 }
+                SlotKind::Unknown { .. } => bail!(
+                    "this vault has an unlock method from a newer DESFireVault; update to switch two-factor"
+                ),
             }
         }
         v.change_slots(&mut d, |v| v.set_threshold(t, &opened))?;
@@ -517,6 +520,93 @@ pub fn add_fido2(
             .collect::<Vec<_>>()
             .join(", ")
     );
+    Ok(())
+}
+
+/// Register the plugged-in security key in advance (issue #30).
+pub fn register_key(name: &str, pin_on_unlock: bool) -> Result<()> {
+    eprintln!("Registering a security key in advance: it can be added to vaults later");
+    eprintln!("without being plugged in. Only public data is saved, no secret.");
+    eprintln!();
+    eprintln!("Note: all vaults with this registered key share one secret of the key.");
+    eprintln!("Whoever captures it once (malware while unlocking) could open all of");
+    eprintln!("them. The key itself is still needed to get that secret.");
+    eprintln!();
+    let mut c = usb_key()?;
+    let need_pin = pin_on_unlock || c.info().make_credential_needs_pin();
+    let token = if need_pin {
+        Some(ask_pin(&mut c)?)
+    } else {
+        None
+    };
+    eprintln!("Registering (touch the key three times when it blinks) ...");
+    let key = vault::fido::register(&mut c, token.as_ref(), name, pin_on_unlock)?;
+    let path = vault::fido::save_registered(&key)?;
+    eprintln!(
+        "Registered \"{}\"{} and checked: {}",
+        key.name,
+        if key.pin_required {
+            " (PIN on every unlock)"
+        } else {
+            ""
+        },
+        path.display()
+    );
+    eprintln!(
+        "Add it to a vault with: desfirevault add-fido2 --registered \"{}\"",
+        key.name
+    );
+    Ok(())
+}
+
+pub fn registered_keys() -> Result<()> {
+    let keys = vault::fido::list_registered();
+    if keys.is_empty() {
+        println!("No security keys registered in advance (desfirevault register-key <name>).");
+    }
+    for k in keys {
+        println!(
+            "{}{}",
+            k.name,
+            if k.pin_required {
+                "  (PIN on every unlock)"
+            } else {
+                ""
+            }
+        );
+    }
+    if let Some(d) = vault::fido::registered_dir() {
+        println!("\nFiles: {}", d.display());
+    }
+    Ok(())
+}
+
+/// Add a security key registered in advance - without the key.
+pub fn add_registered(
+    port: &str,
+    registered: &str,
+    name: Option<&str>,
+    recovery: bool,
+) -> Result<()> {
+    let key = vault::fido::list_registered()
+        .into_iter()
+        .find(|k| k.name.eq_ignore_ascii_case(registered.trim()))
+        .with_context(|| {
+            format!("no registered key named \"{registered}\" (desfirevault registered-keys)")
+        })?;
+    let mut d = connect(port)?;
+    let mut v = unlock(&mut d, recovery)?;
+    let (kind, kek) = key.slot()?;
+    v.change_slots(&mut d, |v| {
+        v.add_slot(kind.clone(), &vault::Factor::Kek(&kek))?;
+        let i = v.header().slots.len() - 1;
+        v.set_slot_name(i, name.unwrap_or(&key.name))
+    })?;
+    eprintln!(
+        "\"{}\" added without the key. Try it at the vault once when you have it at hand.",
+        key.name
+    );
+    eprintln!("Vaults with it need DESFireVault 1.2.5 or newer to open.");
     Ok(())
 }
 

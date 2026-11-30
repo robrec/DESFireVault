@@ -17,6 +17,10 @@
 #   rpm-<arch>   RPM (tests again in %check), kept as a download of the run
 #                (unsigned on branches); for a release tag: tag must match
 #                Cargo.toml, RPM signed with RPM_SIGNING_KEY
+#   testing      green pushes to main: the RPM, signed, into the dnf
+#                repository "desfirevault-testing" AND a Gitea pre-release
+#                build-<run> with the RPM (newest 5 kept) - every green run
+#                on main has packages (packaging/ci-testing.sh)
 #   release      uploads the signed RPMs to the Gitea RPM registry (group
 #                "desfirevault") and creates release <tag> with them,
 #                SHA256SUMS and its detached signature (packaging/ci-release.sh)
@@ -83,7 +87,7 @@ jobs:
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros
+        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros python3
       - uses: actions/checkout@v4
       - name: Build the RPM (for a tag also check the version and sign)
         env:
@@ -133,7 +137,7 @@ jobs:
     runs-on: fedora
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros
+        run: dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros python3
       - uses: actions/checkout@v4
       - name: Build the RPM (for a tag also check the version and sign)
         env:
@@ -146,6 +150,33 @@ jobs:
         with:
           name: rpm-x86_64
           path: rpmbuild/RPMS/*/*.rpm
+
+  # ---- testing (green pushes to main) --------------------------------------
+  # The signed RPM of every green push to main in a dnf repository of its
+  # own (group "desfirevault-testing"), for testing before a release.
+  testing:
+    needs: [rpm-aarch64, deny]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: fedora-aarch64
+    steps:
+      - name: Install tools
+        run: dnf -y -q install git nodejs rpm rpm-sign gnupg2 curl diffutils jq
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v3
+        with:
+          name: rpm-aarch64
+          path: artifacts
+      - name: Sign, upload to the testing repository, Gitea test release
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+          PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_number }}
+        run: packaging/ci-testing.sh artifacts
 
   # ---- release (tags only) -------------------------------------------------
   # Without x86_64: aarch64 RPM + deny. With x86_64 requested: waits for
@@ -208,7 +239,7 @@ jobs:
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk rpm
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -228,7 +259,7 @@ jobs:
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk rpm
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

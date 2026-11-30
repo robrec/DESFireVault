@@ -21,10 +21,14 @@ if [ "${REQUIRE_X86:-0}" = 1 ]; then
     compgen -G 'dist/*.x86_64.rpm' >/dev/null || { echo "no x86_64 RPM" >&2; exit 1; }
 fi
 arches=$(for f in dist/*.rpm; do rpm -qp --qf '%{ARCH}\n' "$f"; done | sort -u | paste -sd, - | sed 's/,/, /g')
+version=$(rpm -qp --qf '%{VERSION}' "$(ls dist/*.rpm | head -1)")
+# Software bill of materials of this release (checked against Cargo.lock
+# in the rpm job, scripts/sbom.py).
+cp sbom/desfirevault.cdx.json "dist/desfirevault-${version}.cdx.json"
 
 # Checksums, signed with the package key, and checked against the public key.
 cp packaging/RPM-GPG-KEY-desfirevault dist/
-(cd dist && sha256sum *.rpm RPM-GPG-KEY-desfirevault > SHA256SUMS)
+(cd dist && sha256sum *.rpm *.cdx.json RPM-GPG-KEY-desfirevault > SHA256SUMS)
 export GNUPGHOME="$(mktemp -d)"
 gpg -q --batch --import <<<"$RPM_SIGNING_KEY"
 gpg -q --batch --armor --detach-sign dist/SHA256SUMS
@@ -76,7 +80,6 @@ for rpm in dist/*.rpm; do
 done
 
 # Release.
-version=$(rpm -qp --qf '%{VERSION}' "$(ls dist/*.rpm | head -1)")
 # The changes of this version from CHANGELOG.md (without its heading).
 changes=$(packaging/changelog.sh --release "$version")
 fpr=$(gpg --with-colons --show-keys packaging/RPM-GPG-KEY-desfirevault | awk -F: '/^fpr/{print $10; exit}')
@@ -91,6 +94,8 @@ ${changes}
 RPMs for Fedora (${arches}), signed with the key \`DESFireVault package signing\`
 (fingerprint \`${fpr}\`, attached as \`RPM-GPG-KEY-desfirevault\`).
 \`SHA256SUMS\` is signed with the same key (\`SHA256SUMS.asc\`).
+\`desfirevault-${version}.cdx.json\`: software bill of materials (CycloneDX 1.5)
+of the Rust crates in the programs and the system packages they need.
 
 Install via dnf from the package registry (the repository file names the
 package key and the registry key; \`--overwrite\` replaces an older one):

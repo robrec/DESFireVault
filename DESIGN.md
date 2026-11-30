@@ -243,7 +243,7 @@ the display (asks first, Enter brings it back).
 Limits: NetworkManager only (without it: error message, "Open anyway");
 unmanaged interfaces are only detected, not disconnected; Bluetooth stays
 on. Tested: the logic of `netguard` against a software switch, the options
-byte against a software card and a real EV3 (#1dev, `dev-vault-selftest`).
+byte against a software card and a real EV3 (`dev-vault-selftest`).
 The real switching off is not tested automatically (it would disconnect the
 test machine).
 
@@ -402,7 +402,7 @@ orange banner and links to the card information, which explains every
 feature. Overview of all card types: [docs/SECURITY-FEATURES.md](docs/SECURITY-FEATURES.md).
 
 State: EV1 tested against the software card and on real hardware (EV1 key
-fob #dev4, see open points).
+fob, see open points).
 
 ### Derivation
 
@@ -640,8 +640,20 @@ Changing the PICC master key is an **opt-in** in the settings.
   afterwards all PICC commands run over EV2 secure messaging.
 - CLI: `desfirevault picc info | change-key | settings | random-uid | format`;
   app: menu → "Card information" / "Card settings". Every change explains
-  advantages/disadvantages/consequences and asks for the current key plus a
-  confirmation word (`CHANGE`, `FORMAT`, `RANDOM-UID-FOREVER`).
+  what it does and is confirmed (key change, format and random UID with a
+  word: `CHANGE`, `FORMAT`, `RANDOM-UID-FOREVER`).
+- App, card settings: a card with a changed PICC master key is **locked**;
+  its settings are shown greyed out until the user unlocks them with the
+  current key. The card checks the key (authentication, then the settings
+  and the application list are read in that session – also on a card that
+  hides them). The worker keeps the key (zeroized on drop) for that card UID
+  only and forgets it when the card changes or is gone (3 missed polls), on
+  "Lock" and when the page closes. A card with the factory key type is open:
+  each action uses the factory key only after the user confirmed it; if the
+  card refuses it, the page switches to locked.
+- A card that hides its settings (directory listing off) does not tell the
+  type of its PICC master key: a hex key is then tried as AES first and as
+  Triple DES second (only the key the user typed, never a default key).
 
 ### PICC key from a password
 
@@ -707,7 +719,7 @@ settings of the PICC key, applications (unless hidden) and a **feature
 table** of the generation (what the chip can do, what DESFireVault uses of
 it, with an explanation per feature). **Originality check:** `Read_Sig`
 (answers with status `0x90`), ECDSA secp224r1 over the raw UID against the
-public NXP keys – #1dev verified as a genuine EV3.
+public NXP keys – a development card verified as a genuine EV3.
 
 ### Further opt-ins at card level
 
@@ -732,102 +744,60 @@ public NXP keys – #1dev verified as a genuine EV3.
   They write only to cards from `dev-cards.local` and never change the PICC
   master key.
 
-## CI/CD (Gitea Actions)
+## CI/CD
 
-One workflow `.gitea/workflows/pipeline.yml`. The default is **aarch64
-only** (the runner on the Asahi notebook); x86_64 runs only on request:
+Development happens in a separate working repository with its own CI;
+this public repository gets one snapshot commit per release. The workflow
+(`.gitea/workflows/pipeline.yml`, GitHub-Actions syntax) runs on aarch64 by
+default; x86_64 is added for releases built for both:
 
 ```
-aarch64 (runner fedora-aarch64):  test-aarch64 → rpm-aarch64 ─┐
-deny    (runner fedora-aarch64)                              ─┼→ release (tag v* only) → github (X.Y.0 or on request)
-x86_64  (runner fedora, OFF):     test-x86_64  → rpm-x86_64  ─┘  (only with x86 on)
+aarch64:  test-aarch64 → rpm-aarch64 ─┐
+deny                                 ─┼→ release (tag v* only) → public copy
+x86_64:   test-x86_64  → rpm-x86_64  ─┘  (when requested)
 
 test-<arch>  fmt --check, clippy -D warnings, all tests, release build
-rpm-<arch>   RPM build (tests again in %check, packaging/ci-rpm.sh), kept as
-             a download of the run (unsigned on branches, for testing right
-             away); on a release tag: the tag has to match Cargo.toml, the
-             CHANGELOG.md section has to exist, the RPM is signed
+rpm-<arch>   RPM build (tests again in %check, packaging/ci-rpm.sh); on a
+             release tag: the tag has to match Cargo.toml, the CHANGELOG.md
+             section and an up-to-date SBOM have to exist, the RPM is signed
 deny         security advisories (RustSec), GPL-3-compatible licences,
              duplicate crates, crates.io as the only source (deny.toml)
-release      only when all RPMs of the run and deny are green: RPMs into the
-             Gitea RPM registry (group desfirevault), release <tag> with
-             RPMs, SHA256SUMS and its signature, the CHANGELOG.md section as
-             text (packaging/ci-release.sh)
+release      only when all RPMs of the run and deny are green: release
+             <tag> with the RPMs, SHA256SUMS and its signature, the SBOM
+             and the CHANGELOG.md section as text (packaging/ci-release.sh)
 ```
 
-**Switching x86_64 on:** repo variable `BUILD_X86=true` (Settings → Actions
-→ Variables; also applies to releases, which then wait for the x86 RPM and
-attach it), `[x86]` in the commit message (this push only) or "Run workflow"
-with the "x86" box ticked. For a tag exactly one of the jobs `release`
-(aarch64 only) or `release-with-x86_64` runs.
+Publishing happens only in the release job – if a test fails, nothing is
+signed, published or released. Pushes to branches only build and test; a
+release is made only from a tag `v<version>` that matches `Cargo.toml`.
 
-Publishing happens only in the release job – nothing reaches the registry
-before, not even when one architecture is already done. If a test fails,
-nothing is signed, published or released.
-
-**Releases only explicitly:** pushes to branches (`main` included) and pull
-requests only build and test. A release is made only from a tag
-`v<version>` that has to match the version in `Cargo.toml` (otherwise `rpm`
-stops before signing):
-
-```
-# set the version in Cargo.toml ([workspace.package]), add the CHANGELOG.md
-# section, commit, wait for green CI
-git tag -a v1.0.0 -m "DESFireVault 1.0.0"
-git push origin v1.0.0
-```
-
-- **Runners:** `fedora` (x86_64, on the Gitea server) and `fedora-aarch64`
-  (Asahi laptop, act_runner in Docker under `~/gitea-runner-aarch64`,
-  registered at user level so that it serves all repos). Jobs run in fresh
-  Fedora 45 containers.
-- **Secrets in the repo:** `RPM_SIGNING_KEY` (private signing key),
-  `PACKAGE_TOKEN` (package: read/write), `RELEASE_TOKEN` (repository:
-  read/write), `GH_DEPLOY_KEY` and optionally `GH_PUSH_TOKEN` (GitHub copy).
 - **Signing key:** RSA 4096 "DESFireVault package signing", fingerprint
   `93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`; public part in
-  `packaging/RPM-GPG-KEY-desfirevault`. The private part exists only in the
-  Gitea secret and in the user's offline backup (a first key was discarded
-  because it accidentally ended up in a chat log).
+  `packaging/RPM-GPG-KEY-desfirevault`. The private part exists only as a
+  CI secret and in an offline backup.
 - **Package:** built offline from vendored crates (`cargo vendor`), contains
-  CLI, KDE app, `.desktop` file and a udev rule (Proxmark3 for the
-  logged-in user via `uaccess`, ignored by ModemManager).
-- Installation: `dnf config-manager addrepo --overwrite --from-repofile=<gitea>/api/packages/<owner>/generic/desfirevault-repo/1/desfirevault.repo`.
-  `ci-release.sh` writes the repo file: `gpgkey` names our package key (also
-  in the generic registry, because the Git repo can be private) and the
-  registry key with which Gitea signs `repomd.xml` (`repo_gpgcheck=1`);
-  `metadata_expire=1m`. Gitea does not sign the packages itself; its own
-  `…/rpm/desfirevault.repo` names only the registry key, and dnf fails with
-  it on our signatures (issue #6).
+  CLI, KDE app, `.desktop` file, a udev rule (Proxmark3 for the logged-in
+  user via `uaccess`, ignored by ModemManager), and as documentation the
+  README, DESIGN, CHANGELOG and the SBOM.
 
-### Copy on GitHub (issue #7)
+### Public copy
 
-Gitea stays the working repo; GitHub (`robrec/DESFireVault`) only gets
-releases. `packaging/ci-github.sh <tag>`:
+The public repository only gets releases. `packaging/ci-github.sh <tag>`:
 
-1. downloads the files of the **Gitea release** (RPMs, `SHA256SUMS(.asc)`,
-   key) and verifies the checksums – no Gitea release, no copy;
-2. creates **one snapshot commit**: the file tree of the tag, without the
-   development history, parent = the previous snapshot on GitHub. GitHub's
-   `main` is thus a chain "DESFireVault 1.1.0" → "1.2.0" → … Author and
-   committer are neutral (`DESFireVault release`), date of the tag; the
-   message contains the CHANGELOG.md sections since the previous snapshot;
-3. pushes `main` and the tag over SSH (deploy key `GH_DEPLOY_KEY`, GitHub's
-   host key pinned), never with force; if GitHub's `main` does not end in a
-   snapshot of its own or a newer version is already there, it stops
-   without changing anything;
-4. creates the GitHub release and attaches the files (REST API with
-   `GH_PUSH_TOKEN`, fine-grained, "Contents: Read and write", this repo
-   only). Without the token only this step is skipped (warning in the log);
-   a later run with the token creates the release without repeating the
-   snapshot. For a release that exists already, the files are not uploaded
-   again, only the text is brought up to date; running it again is harmless.
-
-Triggers: job `github` of the pipeline for tags `vX.Y.0` after the release,
-or the "github" box when starting by hand; for an earlier release the
-workflow `github.yml` with its tag. Tested against a local target repo and a
-GitHub mock with the real Gitea release v1.0.0 (chain, repetition, older
-version, foreign `main`); in production since 1.2.0.
+1. downloads the files of the release in the working repository (RPMs,
+   `SHA256SUMS(.asc)`, key, SBOM) and verifies the checksums;
+2. refuses the copy if the files of the tag, the release files or the
+   RPMs' URL tag name the address of the working repository's server;
+3. creates **one snapshot commit**: the file tree of the tag, without the
+   development history, parent = the previous snapshot. `main` is thus a
+   chain "DESFireVault 1.1.0" → "1.2.0" → … Author and committer are
+   neutral (`DESFireVault release`), date of the tag; the message contains
+   the CHANGELOG.md sections since the previous snapshot;
+4. pushes `main` and the tag over SSH with a deploy key (host key pinned),
+   never with force; if `main` does not end in a snapshot of its own or a
+   newer version is already there, it stops without changing anything;
+5. creates the release and attaches the files. Running it again is
+   harmless: an existing release only gets its text brought up to date.
 
 ## Development cards
 
@@ -835,14 +805,14 @@ version, foreign `main`); in production since 1.2.0.
   write to and that `scripts/format_dev_card` may format. Implants and cards
   with real data are never on it.
 - `cards.local.md` (not in Git): shared reference label ↔ UID ↔ state
-  (#1dev–#3dev EV3, #dev4 EV1 key fob – writable, but its foreign
-  applications stay untouched unless agreed).
+  (several EV3 cards, an EV1 key fob whose other applications stay
+  untouched).
 - Tests use their own AIDs (`F0DF7E` low level, `F0DF57`–`F0DF5F` vault),
   never the real vault AID `F0DF56`; failed runs clean up their test vault
   themselves.
 - `desfirevault watch [--notify]` shows live whether card/implant/key have
   contact (for positioning). Long polling runs strain the USB port (the
-  Proxmark draws a lot of current with the field on; a USB-C port of the Mac
+  Proxmark draws a lot of current with the field on; a laptop's USB-C port
   once shut down) – hence one connection attempt per poll, ~2 polls/s.
 
 ## Open points
@@ -854,7 +824,7 @@ Version 1.2 is done (see milestones). Open, in this order:
    away/back), start in the tray under Plasma, the new dialogs, About page,
    PICC dialog with password and factory key. Everything is tested
    automatically, but not by hand with a card.
-1. ✅ **EV1 tested on real hardware** (2026-11-29, EV1 key fob #dev4, HW
+1. ✅ **EV1 tested on real hardware** (2026-11-29, EV1 key fob, HW
    01.00 / SW 01.04, 8 KiB): `dev-selftest` (AES with EV1 secure messaging,
    encrypted backup file with transaction, ChangeKey, access rights) and
    `dev-vault-selftest` (create vault, unlock, change password and recovery

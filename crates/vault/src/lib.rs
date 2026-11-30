@@ -7,12 +7,13 @@ pub mod fido;
 pub mod header;
 pub mod kdf;
 pub mod recovery;
+pub mod registered;
 pub mod secmem;
 pub mod share;
 
 pub use card::{
     Backup, CardState, CloneTarget, Layout, Vault, cleanup_unfinished, create,
-    create_with_threshold, probe, unlock, unlock_factors, unlock_opened, unlock_with_dek,
+    create_with_threshold, probe, unlock, unlock_factors, unlock_opened, unlock_with_dek, vault_id,
 };
 pub use entry::{Kind, Meta, Question};
 pub use header::{Factor, Header, Opened, SlotKind};

@@ -79,6 +79,26 @@ Kirigami.ApplicationWindow {
     // What may be watching (screen sharing, recorders, keyloggers).
     readonly property var observers: JSON.parse(vaultBackend.observersJson).filter(o => o.level !== "info")
 
+    // Clipboard countdown (the backend clears it when the time is up, also
+    // when the vault locks and when the app quits).
+    property real clipLeftMs: 0
+    Timer {
+        interval: 250
+        repeat: true
+        running: vaultBackend.clipboardLabel.length > 0
+        triggeredOnStart: true
+        onTriggered: {
+            root.clipLeftMs = Math.max(0, vaultBackend.clipboardDeadline - Date.now());
+            vaultBackend.clipboardTick();
+        }
+    }
+    Connections {
+        target: vaultBackend
+        function onStateChanged() {
+            if (vaultBackend.state !== "unlocked" && vaultBackend.clipboardLabel.length > 0) vaultBackend.clearClipboard();
+        }
+    }
+
     // Messages always appear here, at the top, across the whole window:
     // first the warning about observers (stays while it applies), then the
     // result of the last operation.
@@ -94,6 +114,54 @@ Kirigami.ApplicationWindow {
                     ? qsTr("Do not show or type secrets now - someone may be watching:")
                     : qsTr("Careful - something could be watching:"))
                 + "\n" + root.observers.map(o => "• " + o.text).join("\n")
+        }
+        // A secret in the clipboard: what, how long still, pasted how often.
+        Kirigami.InlineMessage {
+            id: clipMessage
+            Layout.fillWidth: true
+            position: Kirigami.InlineMessage.Position.Header
+            visible: vaultBackend.clipboardLabel.length > 0
+            type: vaultBackend.clipboardKeepers.length > 0 ? Kirigami.MessageType.Warning : Kirigami.MessageType.Information
+            icon.source: "edit-paste"
+            text: qsTr("“%1” is in the clipboard – cleared in %2 s.").arg(vaultBackend.clipboardLabel).arg(Math.ceil(root.clipLeftMs / 1000))
+                + (vaultBackend.clipboardReads > 0 ? " " + qsTr("Read %1× since (pasted, or by another program).").arg(vaultBackend.clipboardReads) : "")
+                + (vaultBackend.clipboardKeepers.length > 0 ? "\n" + qsTr("%1 keeps a history of the clipboard and may keep a copy.").arg(vaultBackend.clipboardKeepers) : "")
+            actions: [
+                Kirigami.Action {
+                    text: qsTr("Clear now")
+                    icon.name: "edit-clear"
+                    onTriggered: vaultBackend.clearClipboard()
+                }
+            ]
+        }
+        QQC2.ProgressBar {
+            Layout.fillWidth: true
+            visible: clipMessage.visible
+            from: 0
+            to: 15000
+            value: root.clipLeftMs
+        }
+        // New entries in the onlooker log: stays until looked at.
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            position: Kirigami.InlineMessage.Position.Header
+            visible: vaultBackend.observerUnseen > 0
+            type: Kirigami.MessageType.Warning
+            icon.source: "view-visible"
+            text: (vaultBackend.observerUnseen === 1 ? qsTr("1 new event in the onlooker log: something could watch while DESFireVault ran.")
+                : qsTr("%1 new events in the onlooker log: something could watch while DESFireVault ran.").arg(vaultBackend.observerUnseen))
+            actions: [
+                Kirigami.Action {
+                    text: qsTr("Show")
+                    icon.name: "view-list-details"
+                    onTriggered: root.pushPage(observerLogPage)
+                },
+                Kirigami.Action {
+                    text: qsTr("Seen")
+                    icon.name: "checkmark"
+                    onTriggered: vaultBackend.markObserverSeen(-1)
+                }
+            ]
         }
         // The vault stays open without the card; say that it is away.
         Kirigami.InlineMessage {
@@ -159,10 +227,32 @@ Kirigami.ApplicationWindow {
             : s === "unlocked" ? entriesPage
             : s === "agent" ? agentPage
             : statusPage;
-        pageStack.push(page);
+        pushPage(page);
     }
 
-    // Pages are created by the page stack from these components.
+    // Pages are made here with the page stack as their parent and destroyed
+    // when they leave it. Pushing a Component instead lets Kirigami create
+    // the page without a parent first ("Created graphical object was not
+    // placed in the graphics scene", issue #25).
+    property var ownPages: []
+    function pushPage(component) {
+        const page = component.createObject(pageStack);
+        ownPages.push(page);
+        pageStack.push(page);
+        return page;
+    }
+    Connections {
+        target: root.pageStack
+        function onPageRemoved(page) {
+            const i = root.ownPages.indexOf(page);
+            if (i >= 0) {
+                root.ownPages.splice(i, 1);
+                page.destroy();
+            }
+        }
+    }
+
+    // The pages.
     Component { id: statusPage; StatusPage { backend: vaultBackend } }
     Component { id: setupPage; SetupPage { backend: vaultBackend } }
     Component { id: unlockPage; UnlockPage { backend: vaultBackend } }
@@ -170,12 +260,13 @@ Kirigami.ApplicationWindow {
     property Component addEntryPage: Component { AddEntryPage { backend: vaultBackend } }
     Component { id: infoPage; InfoPage { backend: vaultBackend } }
     function showCardInfo() {
-        pageStack.push(infoPage);
+        pushPage(infoPage);
     }
     Component { id: cardSettingsPage; CardSettingsPage { backend: vaultBackend } }
     Component { id: vaultSettingsPage; VaultSettingsPage { backend: vaultBackend } }
     Component { id: agentPage; AgentPage { backend: vaultBackend } }
     Component { id: aboutPage; AboutPage { backend: vaultBackend } }
+    Component { id: observerLogPage; ObserverLogPage { backend: vaultBackend } }
 
     readonly property bool cardPresent: ["empty", "locked", "unlocked", "unfinished"].indexOf(vaultBackend.state) >= 0 && vaultBackend.cardPresent
 
@@ -189,19 +280,19 @@ Kirigami.ApplicationWindow {
                 text: qsTr("Card information")
                 icon.name: "documentinfo"
                 enabled: root.cardPresent
-                onTriggered: root.pageStack.push(infoPage)
+                onTriggered: root.pushPage(infoPage)
             },
             Kirigami.Action {
                 text: qsTr("Card settings")
                 icon.name: "configure"
                 enabled: root.cardPresent && !vaultBackend.agentActive
-                onTriggered: root.pageStack.push(cardSettingsPage)
+                onTriggered: root.pushPage(cardSettingsPage)
             },
             Kirigami.Action {
                 text: qsTr("Vault settings")
                 icon.name: "document-encrypt"
                 enabled: vaultBackend.state === "unlocked" && !vaultBackend.agentActive
-                onTriggered: root.pageStack.push(vaultSettingsPage)
+                onTriggered: root.pushPage(vaultSettingsPage)
             },
             Kirigami.Action {
                 text: qsTr("Lock vault")
@@ -210,12 +301,17 @@ Kirigami.ApplicationWindow {
                 onTriggered: vaultBackend.lock()
             },
             Kirigami.Action {
+                text: vaultBackend.observerUnseen > 0 ? qsTr("Onlooker log (%1 new)").arg(vaultBackend.observerUnseen) : qsTr("Onlooker log")
+                icon.name: "view-visible"
+                onTriggered: root.pushPage(observerLogPage)
+            },
+            Kirigami.Action {
                 separator: true
             },
             Kirigami.Action {
                 text: qsTr("About DESFireVault")
                 icon.name: "help-about"
-                onTriggered: root.pageStack.push(aboutPage)
+                onTriggered: root.pushPage(aboutPage)
             },
             Kirigami.Action {
                 text: qsTr("Start at login, in the tray")

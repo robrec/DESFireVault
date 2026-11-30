@@ -36,6 +36,18 @@ pub mod qobject {
         /// 2 caution, 3 danger.
         #[qproperty(QString, observers_json)]
         #[qproperty(i32, observer_level)]
+        /// Log of possible onlookers: JSON array, newest first, of {index,
+        /// start, end (null while going on), level, seen, text}; and how
+        /// many events are not looked at yet.
+        #[qproperty(QString, observer_log_json)]
+        #[qproperty(i32, observer_unseen)]
+        /// A secret in the clipboard: its label (empty: none), when it is
+        /// cleared (ms since the epoch), how often it was pasted, and
+        /// clipboard-history programs running that may keep a copy.
+        #[qproperty(QString, clipboard_label)]
+        #[qproperty(f64, clipboard_deadline)]
+        #[qproperty(i32, clipboard_reads)]
+        #[qproperty(QString, clipboard_keepers)]
         /// The card is on the reader (an unlocked vault stays open without).
         #[qproperty(bool, card_present)]
         /// A read or write waits for the card to be put on.
@@ -171,6 +183,21 @@ pub mod qobject {
         /// Register the plugged-in security key. Empty `pin` means "not given".
         #[qinvokable]
         fn add_fido2(self: Pin<&mut Backend>, pin_on_unlock: bool, pin: &QString, name: &QString);
+        /// Register the plugged-in key in advance (issue #30); answered by
+        /// `finished("registerKey", ...)` ("pinRequired": PIN needed).
+        #[qinvokable]
+        fn register_in_advance(
+            self: Pin<&mut Backend>,
+            name: &QString,
+            pin_on_unlock: bool,
+            pin: &QString,
+        );
+        /// Add the key registered in advance under `name` to the open vault.
+        #[qinvokable]
+        fn add_registered(self: Pin<&mut Backend>, name: &QString);
+        /// Keys registered in advance: JSON array of {name, pin}.
+        #[qinvokable]
+        fn registered_keys_json(self: &Backend) -> QString;
         /// Name unlock method `index` (empty removes the name).
         #[qinvokable]
         fn rename_slot(self: Pin<&mut Backend>, index: i32, name: &QString);
@@ -221,9 +248,33 @@ pub mod qobject {
         #[qinvokable]
         fn set_key_pin(self: Pin<&mut Backend>, index: i32, on: bool, pin: &QString);
 
+        /// Copy entry `id` to the clipboard for [`CLIPBOARD_SECONDS`] s.
+        #[qinvokable]
+        fn copy_secret(self: Pin<&mut Backend>, id: i32);
+        /// Every ~0.25 s while something is in the clipboard: read count,
+        /// and clearing when the time is up.
+        #[qinvokable]
+        fn clipboard_tick(self: Pin<&mut Backend>);
+        /// Empty the clipboard now (only if it still holds the secret).
+        #[qinvokable]
+        fn clear_clipboard(self: Pin<&mut Backend>);
+        /// Mark onlooker log event `index` as seen (-1: all).
+        #[qinvokable]
+        fn mark_observer_seen(self: Pin<&mut Backend>, index: i32);
+        /// Forget all ended onlooker events.
+        #[qinvokable]
+        fn clear_observer_log(self: Pin<&mut Backend>);
         /// Read everything about the card; answered by `card_info_ready`.
         #[qinvokable]
         fn request_card_info(self: Pin<&mut Backend>);
+        /// Unlock the card settings with the PICC master key (hex): answered
+        /// by `card_info_ready` (with "unlocked": true) and
+        /// `finished("piccUnlock", ...)`. Kept for this card only.
+        #[qinvokable]
+        fn picc_unlock(self: Pin<&mut Backend>, current: &QString);
+        /// Forget the unlocked PICC master key.
+        #[qinvokable]
+        fn picc_lock(self: Pin<&mut Backend>);
         /// A random AES-128 key as 32 hex digits (for a new PICC master key).
         #[qinvokable]
         fn generate_picc_key(self: &Backend) -> QString;
@@ -231,7 +282,8 @@ pub mod qobject {
         /// (Argon2id, see DESIGN.md); empty if the password is too short.
         #[qinvokable]
         fn picc_key_from_password(self: &Backend, password: &QString) -> QString;
-        /// Card level. `current` is the PICC master key in hex.
+        /// Card level. `current` is the PICC master key in hex, empty for the
+        /// key the card settings were unlocked with.
         #[qinvokable]
         fn picc_change_key(self: Pin<&mut Backend>, current: &QString, new_key: &QString);
         #[qinvokable]
@@ -267,8 +319,8 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
@@ -276,6 +328,16 @@ use vault::RecoveryKey;
 use vault::entry::{self, Kind};
 use zeroize::Zeroizing;
 
+use crate::observer_log::Log as ObserverLog;
+
+/// How long a copied secret stays in the clipboard.
+const CLIPBOARD_SECONDS: f64 = 15.0;
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |t| t.as_secs_f64() * 1000.0)
+}
 use crate::worker::{self, Cmd, CreateOpts, Out};
 
 pub struct BackendRust {
@@ -292,6 +354,13 @@ pub struct BackendRust {
     two_factor: bool,
     observers_json: QString,
     observer_level: i32,
+    observer_log_json: QString,
+    observer_unseen: i32,
+    observer_log: Arc<Mutex<ObserverLog>>,
+    clipboard_label: QString,
+    clipboard_deadline: f64,
+    clipboard_reads: i32,
+    clipboard_keepers: QString,
     card_present: bool,
     waiting_for_card: bool,
     offline_step: QString,
@@ -327,6 +396,13 @@ impl Default for BackendRust {
             two_factor: false,
             observers_json: QString::from("[]"),
             observer_level: 0,
+            observer_log_json: QString::from("[]"),
+            observer_unseen: 0,
+            observer_log: Arc::new(Mutex::new(ObserverLog::open())),
+            clipboard_label: QString::default(),
+            clipboard_deadline: 0.0,
+            clipboard_reads: 0,
+            clipboard_keepers: QString::default(),
             card_present: false,
             waiting_for_card: false,
             offline_step: QString::default(),
@@ -489,6 +565,7 @@ impl qobject::Backend {
                     QString::from(kind),
                     QString::from(text.as_str()),
                 ),
+                Out::Copy { label, text } => q.as_mut().put_in_clipboard(&label, &text),
                 Out::TouchNeeded => q.as_mut().touch_needed(),
                 Out::CardInfo(json) => q.as_mut().card_info_ready(QString::from(json.as_str())),
                 Out::KeyIdentified(i) => q.as_mut().key_identified(i),
@@ -498,14 +575,31 @@ impl qobject::Backend {
         let tx = worker::spawn(String::from(port), out);
         self.as_mut().rust_mut().tx = Some(tx);
 
-        // Look every 2 s for screen sharing, recorders and keystroke readers.
+        // Look every 2 s for screen sharing, recorders and keystroke readers,
+        // and log when each appears and goes away.
         let qt = self.qt_thread();
+        let log = Arc::clone(&self.observer_log);
+        self.as_mut().publish_observer_log();
         let _ = std::thread::Builder::new()
             .name("observers".into())
             .spawn(move || {
                 let mut last = String::new();
                 loop {
                     let found = observers::scan();
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |t| t.as_secs());
+                    let logged = log
+                        .lock()
+                        .map(|mut l| l.update(&found, now))
+                        .unwrap_or(false);
+                    if logged {
+                        let sent =
+                            qt.queue(|q: Pin<&mut qobject::Backend>| q.publish_observer_log());
+                        if sent.is_err() {
+                            return;
+                        }
+                    }
                     let json = observers_json(&found);
                     if json != last {
                         last = json.clone();
@@ -664,6 +758,42 @@ impl qobject::Backend {
         });
     }
 
+    pub fn copy_secret(self: Pin<&mut Self>, id: i32) {
+        if let Ok(id) = u32::try_from(id) {
+            self.send(Cmd::Copy(id));
+        }
+    }
+
+    fn put_in_clipboard(mut self: Pin<&mut Self>, label: &str, text: &str) {
+        crate::app::ffi::clipboard_set_secret(text.as_bytes());
+        let keepers = observers::clipboard_readers().join(", ");
+        self.as_mut().set_clipboard_reads(0);
+        self.as_mut()
+            .set_clipboard_keepers(QString::from(keepers.as_str()));
+        self.as_mut()
+            .set_clipboard_deadline(now_ms() + CLIPBOARD_SECONDS * 1000.0);
+        self.as_mut().set_clipboard_label(QString::from(label));
+    }
+
+    pub fn clipboard_tick(mut self: Pin<&mut Self>) {
+        if self.clipboard_label.is_empty() {
+            return;
+        }
+        let reads = i32::try_from(crate::app::ffi::clipboard_reads()).unwrap_or(i32::MAX);
+        if reads != self.clipboard_reads {
+            self.as_mut().set_clipboard_reads(reads);
+        }
+        if now_ms() >= self.clipboard_deadline {
+            self.clear_clipboard();
+        }
+    }
+
+    pub fn clear_clipboard(mut self: Pin<&mut Self>) {
+        crate::app::ffi::clipboard_clear();
+        self.as_mut().set_clipboard_label(QString::default());
+        self.as_mut().set_clipboard_deadline(0.0);
+    }
+
     pub fn reveal(self: Pin<&mut Self>, id: i32) {
         if let Ok(id) = u32::try_from(id) {
             self.send(Cmd::Reveal(id));
@@ -702,6 +832,37 @@ impl qobject::Backend {
             pin: opt_secret(pin),
             name: String::from(name),
         });
+    }
+
+    pub fn register_in_advance(
+        self: Pin<&mut Self>,
+        name: &QString,
+        pin_on_unlock: bool,
+        pin: &QString,
+    ) {
+        self.send(Cmd::RegisterInAdvance {
+            name: String::from(name),
+            pin_on_unlock,
+            pin: opt_secret(pin),
+        });
+    }
+
+    pub fn add_registered(self: Pin<&mut Self>, name: &QString) {
+        self.send(Cmd::AddRegistered(String::from(name)));
+    }
+
+    pub fn registered_keys_json(&self) -> QString {
+        let items: Vec<String> = vault::fido::list_registered()
+            .iter()
+            .map(|k| {
+                format!(
+                    "{{\"name\":\"{}\",\"pin\":{}}}",
+                    k.name.replace('\\', "\\\\").replace('"', "\\\""),
+                    k.pin_required
+                )
+            })
+            .collect();
+        QString::from(format!("[{}]", items.join(",")).as_str())
     }
 
     pub fn rename_slot(self: Pin<&mut Self>, index: i32, name: &QString) {
@@ -859,8 +1020,45 @@ impl qobject::Backend {
         }
     }
 
+    /// Hand the onlooker log to QML (properties `observerLogJson`,
+    /// `observerUnseen`).
+    fn publish_observer_log(mut self: Pin<&mut Self>) {
+        let (json, unseen) = match self.observer_log.lock() {
+            Ok(l) => (l.json(crate::i18n::tr), l.unseen()),
+            Err(_) => return,
+        };
+        self.as_mut()
+            .set_observer_log_json(QString::from(json.as_str()));
+        self.as_mut()
+            .set_observer_unseen(i32::try_from(unseen).unwrap_or(i32::MAX));
+    }
+
+    pub fn mark_observer_seen(self: Pin<&mut Self>, index: i32) {
+        if let Ok(mut l) = self.observer_log.lock() {
+            l.mark_seen(usize::try_from(index).ok());
+        }
+        self.publish_observer_log();
+    }
+
+    pub fn clear_observer_log(self: Pin<&mut Self>) {
+        if let Ok(mut l) = self.observer_log.lock() {
+            l.clear();
+        }
+        self.publish_observer_log();
+    }
+
     pub fn request_card_info(self: Pin<&mut Self>) {
         self.send(Cmd::CardInfo);
+    }
+
+    pub fn picc_unlock(self: Pin<&mut Self>, current: &QString) {
+        self.send(Cmd::PiccUnlock {
+            current: secret(current),
+        });
+    }
+
+    pub fn picc_lock(self: Pin<&mut Self>) {
+        self.send(Cmd::PiccLock);
     }
 
     pub fn generate_picc_key(&self) -> QString {

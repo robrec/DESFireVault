@@ -27,6 +27,9 @@ Kirigami.ScrollablePage {
     property string recoveryShown: ""
     property int recoveryGroup: 1
     property bool needPin: false
+    // Keys registered in advance (issue #30): [{name, pin}].
+    property var registered: JSON.parse(backend.registeredKeysJson())
+    function refreshRegistered() { registered = JSON.parse(backend.registeredKeysJson()); }
     // Unlock method the plugged-in key belongs to ("Which key is this?").
     property int identified: -1
     property bool identifyNeedsPin: false
@@ -70,6 +73,17 @@ Kirigami.ScrollablePage {
                     page.needPin = false;
                     removeDialog.close();
                     tfDialog.close();
+                }
+            } else if (op === "registerKey") {
+                if (message === "pinRequired") {
+                    regDialog.needPin = true;
+                    regPin.forceActiveFocus();
+                    return;
+                }
+                regDialog.error = ok ? "" : message;
+                if (ok) {
+                    regDialog.close();
+                    page.refreshRegistered();
                 }
             } else if (op === "clone") {
                 cloneDialog.error = ok ? "" : message;
@@ -331,6 +345,43 @@ Kirigami.ScrollablePage {
             enabled: page.backend.fidoKeyPresent && !page.backend.busy
                 && (!(page.needPin || keyPinOnUnlock.checked) || keyPin.text.length >= 4)
             onClicked: page.backend.addFido2(keyPinOnUnlock.checked, keyPin.text, keyName.text)
+        }
+
+        // --- Keys registered in advance (issue #30) ----------------------------
+        Kirigami.Heading { level: 2; text: qsTr("Security keys registered in advance") }
+        QQC2.Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("A backup key kept elsewhere (deposit box, family, friends) can be registered once and then added to vaults without fetching it. Only public data is saved on this computer.")
+        }
+        Repeater {
+            model: page.registered
+            delegate: RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Kirigami.Icon { source: "auth-sim"; implicitWidth: Kirigami.Units.iconSizes.smallMedium; implicitHeight: implicitWidth }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: modelData.name + (modelData.pin ? "  · " + qsTr("PIN on every unlock") : "")
+                }
+                QQC2.Button {
+                    text: qsTr("Add to this vault")
+                    icon.name: "list-add"
+                    enabled: !page.backend.busy
+                    onClicked: page.backend.addRegistered(modelData.name)
+                }
+            }
+        }
+        QQC2.Label {
+            visible: page.registered.length === 0
+            opacity: 0.7
+            text: qsTr("No key registered yet.")
+        }
+        QQC2.Button {
+            text: qsTr("Register a key for later …")
+            icon.name: "auth-sim"
+            onClicked: regDialog.ask()
         }
 
         // --- Clone ---------------------------------------------------------
@@ -947,6 +998,83 @@ Kirigami.ScrollablePage {
                 id: wipeWord
                 Layout.fillWidth: true
                 placeholderText: "WIPE"
+            }
+        }
+    }
+
+    // Register the plugged-in key in advance.
+    Kirigami.Dialog {
+        id: regDialog
+        property bool needPin: false
+        property string error: ""
+        title: qsTr("Register a key for later")
+        standardButtons: Kirigami.Dialog.Cancel
+        padding: Kirigami.Units.largeSpacing
+        preferredWidth: Kirigami.Units.gridUnit * 26
+
+        function ask() {
+            needPin = false;
+            error = "";
+            regName.text = "";
+            regPin.text = "";
+            regPinOnUnlock.checked = false;
+            open();
+            regName.forceActiveFocus();
+        }
+        onClosed: regPin.text = ""
+
+        customFooterActions: [
+            Kirigami.Action {
+                text: qsTr("Register")
+                icon.name: "auth-sim"
+                enabled: page.backend.fidoKeyPresent && !page.backend.busy && regName.text.trim().length > 0
+                    && (!(regDialog.needPin || regPinOnUnlock.checked) || regPin.text.length >= 4)
+                onTriggered: {
+                    regDialog.error = "";
+                    page.backend.registerInAdvance(regName.text, regPinOnUnlock.checked, regPin.text);
+                }
+            }
+        ]
+
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Plug in only the key to register. It is asked three times (touch it when it blinks): to register, and to check it right away.")
+            }
+            QQC2.Label {
+                visible: !page.backend.fidoKeyPresent
+                text: qsTr("Plug in the security key.")
+                color: Kirigami.Theme.negativeTextColor
+            }
+            QQC2.TextField {
+                id: regName
+                Layout.fillWidth: true
+                maximumLength: 32
+                placeholderText: qsTr("Name, e.g. \"YubiKey in the deposit box\"")
+            }
+            QQC2.CheckBox {
+                id: regPinOnUnlock
+                text: qsTr("Ask for the key's PIN on every unlock (fixed now, cannot be changed later)")
+            }
+            Kirigami.PasswordField {
+                id: regPin
+                visible: regDialog.needPin || regPinOnUnlock.checked
+                Layout.fillWidth: true
+                placeholderText: qsTr("Key PIN")
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Kirigami.Theme.neutralTextColor
+                text: qsTr("Good to know: all vaults with this registered key share one secret of the key. Whoever captures it once (malware while unlocking) could open all of them, not only one. The key itself is still needed to get that secret. Vaults with it need DESFireVault 1.2.5 or newer.")
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                visible: regDialog.error.length > 0
+                type: Kirigami.MessageType.Error
+                text: regDialog.error
             }
         }
     }

@@ -86,6 +86,8 @@ pub enum Cmd {
         secret: Zeroizing<Vec<u8>>,
     },
     Reveal(u32),
+    /// Put entry `id` into the clipboard (without showing it).
+    Copy(u32),
     Remove(u32),
     /// New label for an entry (issue #23).
     RenameEntry(u32, String),
@@ -98,6 +100,14 @@ pub enum Cmd {
         pin: Option<Zeroizing<String>>,
         name: String,
     },
+    /// Register the plugged-in key in advance (issue #30); no vault needed.
+    RegisterInAdvance {
+        name: String,
+        pin_on_unlock: bool,
+        pin: Option<Zeroizing<String>>,
+    },
+    /// Add the key registered in advance under this name - without it.
+    AddRegistered(String),
     /// Name an unlock method (shown in the vault settings).
     RenameSlot(usize, String),
     /// Find out which slot the plugged-in security key belongs to.
@@ -143,7 +153,16 @@ pub enum Cmd {
     },
     /// Read everything about the card (Info page).
     CardInfo,
-    /// Card level; `current` is the PICC master key (hex) the user typed.
+    /// Unlock the card settings with the PICC master key (hex): checked
+    /// with the card, then kept for this card until it changes or goes
+    /// away, or `PiccLock`. Answers with the card information (also what a
+    /// card hides without the key).
+    PiccUnlock {
+        current: Zeroizing<String>,
+    },
+    PiccLock,
+    /// Card level; `current` is the PICC master key (hex) the user typed,
+    /// empty for the key the card settings were unlocked with.
     PiccChangeKey {
         current: Zeroizing<String>,
         new: Zeroizing<String>,
@@ -233,9 +252,11 @@ pub struct View {
 
 /// The original card while cloning.
 struct CloneJob {
+    /// Identity of the original (see `Worker::identify`).
     source_uid: String,
     settings: desfire::picc::KeySettings,
-    key_type: desfire::picc::PiccKeyType,
+    /// `None` when the original hides its settings.
+    key_type: Option<desfire::picc::PiccKeyType>,
     random_uid: bool,
     /// The original's PICC master key (AES, hex), to put on the new card.
     source_key: Option<Zeroizing<String>>,
@@ -256,6 +277,11 @@ pub enum Out {
     Revealed {
         id: u32,
         kind: &'static str,
+        text: Zeroizing<String>,
+    },
+    /// For the clipboard (the UI thread puts it there): label and secret.
+    Copy {
+        label: String,
         text: Zeroizing<String>,
     },
     TouchNeeded,
@@ -287,6 +313,14 @@ pub struct Worker {
     agent_failed: Vec<u32>,
     agent_error: String,
     clone: Option<CloneJob>,
+    /// The PICC master key (hex) the card settings were unlocked with, and
+    /// the UID of that card. Only for that card; forgotten when the card
+    /// changes or goes away and when the card settings page closes.
+    picc_unlocked: Option<(String, Zeroizing<String>)>,
+    /// What identifies the card of the view: its UID, or for a card with
+    /// random UIDs (a new one at every contact) its vault ID - see
+    /// [`Worker::identify`].
+    card_id: String,
     view: View,
     header: Option<vault::Header>,
     /// ATS of the current card (from anticollision).
@@ -305,6 +339,34 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Text => "text",
         Kind::SshKey => "ssh",
     }
+}
+
+/// Authenticate at card level with the PICC master key `hex`, whatever its
+/// type (also on a card that hides its settings).
+fn picc_auth(
+    d: &mut Desfire<&mut Proxmark3>,
+    hex: &str,
+    wrong: &str,
+) -> Result<desfire::picc::PiccKey, String> {
+    d.picc_authenticate_hex(hex)
+        .map_err(|e| picc_error(e, wrong))
+}
+
+/// A card error in words; `wrong` for a key the card refused.
+fn picc_error(e: desfire::Error, wrong: &str) -> String {
+    match e {
+        desfire::Error::Status { sw2: 0xAE, .. } => wrong.to_string(),
+        desfire::Error::InvalidArgument(_) => {
+            "The PICC master key is not valid hex of the right length.".to_string()
+        }
+        e => e.to_string(),
+    }
+}
+
+/// A random UID (anticollision answers a new one every time): 4 bytes
+/// starting with 0x08.
+fn is_random_uid(uid: &[u8]) -> bool {
+    uid.len() == 4 && uid[0] == 0x08
 }
 
 fn json_str(s: &str) -> String {
@@ -345,6 +407,8 @@ impl Worker {
             agent_failed: Vec::new(),
             agent_error: String::new(),
             clone: None,
+            picc_unlocked: None,
+            card_id: String::new(),
             view: View {
                 state: "noReader",
                 ..Default::default()
@@ -524,29 +588,30 @@ impl Worker {
         }
         let uid = self.view.card_uid.clone();
         let mut d = self.reconnect()?;
-        let (settings, key_type) = d.picc_key_settings().map_err(|e| e.to_string())?;
-        if let Some(k) = &source_key {
-            let key =
-                desfire::picc::PiccKey::from_hex(k, key_type == desfire::picc::PiccKeyType::Aes)
-                    .ok_or(
-                        "The PICC master key of the original is not valid hex of the right length.",
-                    )?;
-            if !matches!(key, desfire::picc::PiccKey::Aes(_)) {
-                return Err("Only an AES PICC master key is copied; the original still has the factory key type.".into());
+        // A card hiding its settings shows them only with its key; without
+        // the key they are not copied, and all that is known is "hidden".
+        let (settings, key_type) = match &source_key {
+            Some(k) => {
+                let key = picc_auth(&mut d, k, "Wrong PICC master key for the original card.")?;
+                if !matches!(key, desfire::picc::PiccKey::Aes(_)) {
+                    return Err("Only an AES PICC master key is copied; the original still has the factory key type.".into());
+                }
+                let (ks, kt) = d.picc_key_settings().map_err(|e| e.to_string())?;
+                (ks, Some(kt))
             }
-            match d.picc_authenticate(&key) {
-                Ok(_) => {}
-                Err(desfire::Error::Status { sw2: 0xAE, .. }) => {
-                    return Err("Wrong PICC master key for the original card.".into());
+            None => match d.picc_key_settings() {
+                Ok((ks, kt)) => (ks, Some(kt)),
+                Err(e) if desfire::picc::needs_picc_key(&e) => {
+                    (desfire::picc::KeySettings::FACTORY.with(0x02, false), None)
                 }
                 Err(e) => return Err(e.to_string()),
-            }
-        }
+            },
+        };
         drop(d);
         // A random UID is 4 bytes starting with 0x08.
         let random_uid = uid.len() == 8 && uid.starts_with("08");
         self.clone = Some(CloneJob {
-            source_uid: uid,
+            source_uid: self.card_id.clone(),
             settings,
             key_type,
             random_uid,
@@ -572,27 +637,27 @@ impl Worker {
         }
         let copy_picc = job.source_key.clone();
         let settings = job.settings;
-        let pm3 = self.pm3.as_mut().ok_or("No reader.")?;
-        let card = pm3.connect().map_err(|e| e.to_string())?;
-        if hex_upper(&card.uid) != target_uid {
+        let card = self
+            .pm3
+            .as_mut()
+            .ok_or("No reader.")?
+            .connect()
+            .map_err(|e| e.to_string())?;
+        if self.identify(&card.uid).as_deref() != Some(target_uid.as_str()) {
             return Err("The card on the reader changed - put the new card on again.".into());
         }
+        let pm3 = self.pm3.as_mut().ok_or("No reader.")?;
         let mut d = Desfire::new(&mut *pm3);
         let vault = self.vault.as_ref().ok_or("The vault is locked.")?;
         vault.clone_to(&mut d).map_err(|e| e.to_string())?;
         let mut done = vec!["Vault copied to the new card and verified."];
         if let Some(src) = copy_picc {
             let cur = target_key.ok_or("Enter the current PICC master key of the new card.")?;
-            let (_, kt) = d.picc_key_settings().map_err(|e| e.to_string())?;
-            let cur = desfire::picc::PiccKey::from_hex(&cur, kt == desfire::picc::PiccKeyType::Aes)
-                .ok_or("The current PICC master key of the new card is not valid hex of the right length.")?;
-            match d.picc_authenticate(&cur) {
-                Ok(_) => {}
-                Err(desfire::Error::Status { sw2: 0xAE, .. }) => {
-                    return Err("The vault is on the new card, but its PICC master key was wrong - the card protection was not copied. Change it in the card settings.".into());
-                }
-                Err(e) => return Err(e.to_string()),
-            }
+            picc_auth(
+                &mut d,
+                &cur,
+                "The vault is on the new card, but its PICC master key was wrong - the card protection was not copied. Change it in the card settings.",
+            )?;
             let Some(desfire::picc::PiccKey::Aes(new)) =
                 desfire::picc::PiccKey::from_hex(&src, true)
             else {
@@ -677,12 +742,12 @@ impl Worker {
             }
             Some(job) => {
                 v.clone_step = if job.done { "done" } else { "waitTarget" };
-                let protected = job.key_type != desfire::picc::PiccKeyType::Tdes
+                let protected = job.key_type != Some(desfire::picc::PiccKeyType::Tdes)
                     || job.settings.0 != desfire::picc::KeySettings::FACTORY.0
                     || job.random_uid;
                 v.clone_source_json = format!(
                     "{{\"protected\":{protected},\"keyType\":{},\"settings\":\"{:02X}\",\"randomUid\":{},\"copyPicc\":{}}}",
-                    json_str(job.key_type.label()),
+                    json_str(job.key_type.map_or("unknown", |t| t.label())),
                     job.settings.0,
                     job.random_uid,
                     job.source_key.is_some()
@@ -951,6 +1016,8 @@ impl Worker {
                     if self.vault.is_some() {
                         self.card_gone(fido);
                     } else {
+                        // No card in the view any more: the next one is new.
+                        self.card_id.clear();
                         let v = View {
                             state: "noReader",
                             fido_key_present: fido,
@@ -979,9 +1046,12 @@ impl Worker {
                 // Single attempts miss now and then: count the card as gone
                 // only after 3 misses in a row.
                 if self.misses >= 3 {
+                    self.picc_unlocked = None;
                     if self.vault.is_some() {
                         self.card_gone(fido);
                     } else {
+                        // No card in the view any more: the next one is new.
+                        self.card_id.clear();
                         let v = View {
                             state: "noCard",
                             fido_key_present: fido,
@@ -996,15 +1066,24 @@ impl Worker {
         self.misses = 0;
         self.ats = card.ats.clone();
         let uid = hex_upper(&card.uid);
+        let Some(id) = self.identify(&card.uid) else {
+            // Random UID and its vault ID not readable right now: decide
+            // at the next poll.
+            if let Some(p) = self.pm3.as_mut() {
+                p.drop_field();
+            }
+            return;
+        };
         if self.clone.is_some() && self.vault.is_some() {
-            self.clone_poll(&uid, fido);
+            self.clone_poll(&id, fido);
             return;
         }
-        if uid != self.view.card_uid {
+        if id != self.card_id {
             // A different card: forget everything about the previous one,
             // so nothing can be written to the wrong card.
+            self.picc_unlocked = None;
             self.lock("Card changed - vault locked.");
-            self.refresh(&uid, fido);
+            self.refresh(&uid, &id, fido);
         } else {
             let mut v = self.view.clone();
             v.fido_key_present = fido;
@@ -1026,11 +1105,20 @@ impl Worker {
     }
 
     /// Re-read the card (version, vault header) and publish the view.
-    fn refresh(&mut self, uid: &str, fido: bool) {
+    fn refresh(&mut self, uid: &str, id: &str, fido: bool) {
+        // The same card keeps the UID shown, also when it answers with a new
+        // random one at every contact (else every refresh would look like a
+        // new card to the pages).
+        let shown = if id == self.card_id && !self.view.card_uid.is_empty() {
+            self.view.card_uid.clone()
+        } else {
+            uid.to_string()
+        };
+        self.card_id = id.to_string();
         let Some(pm3) = self.pm3.as_mut() else { return };
         let mut d = Desfire::new(&mut *pm3);
         let mut v = View {
-            card_uid: uid.to_string(),
+            card_uid: shown,
             fido_key_present: fido,
             card_present: true,
             ..Default::default()
@@ -1057,6 +1145,14 @@ impl Worker {
                 v.state = "empty";
                 v.capacity = tr(&format!("{free} bytes free on the card"));
                 self.header = None;
+            }
+            // The open vault's own card cannot be "unfinished": a header
+            // that cannot be read now is a read error - keep the view and
+            // look again at the next poll.
+            Ok(CardState::Unfinished) if self.vault.is_some() => {
+                drop(d);
+                pm3.drop_field();
+                return;
             }
             Ok(CardState::Unfinished) => {
                 v.state = "unfinished";
@@ -1087,30 +1183,55 @@ impl Worker {
         self.emit_view(v);
     }
 
+    /// What identifies the card just connected (`uid` from anticollision):
+    /// the UID itself, or - for a card with random UIDs, which answers every
+    /// contact with a new one - "random:" and the ID of its vault (public
+    /// header, no key needed), "random:-" without a vault. `None` if that
+    /// cannot be read right now.
+    fn identify(&mut self, uid: &[u8]) -> Option<String> {
+        if !is_random_uid(uid) {
+            return Some(hex_upper(uid));
+        }
+        let pm3 = self.pm3.as_mut()?;
+        let mut d = Desfire::new(&mut *pm3);
+        match vault::vault_id(&mut d) {
+            Ok(Some(id)) => Some(format!("random:{}", hex_upper(&id))),
+            Ok(None) => Some("random:-".into()),
+            Err(_) => None,
+        }
+    }
+
     /// Connect to the card for a read or write. If it is not there, ask
     /// for it and keep trying for [`CARD_WAIT`]; with an open vault only its
     /// own card is accepted.
     fn reconnect(&mut self) -> Result<Desfire<&mut Proxmark3>, String> {
         let start = Instant::now();
         let mut asked = false;
-        let want = self.vault.as_ref().map(|_| self.view.card_uid.clone());
+        let want = self.vault.as_ref().map(|_| self.card_id.clone());
         let result = loop {
             if self.pm3.is_none() {
                 self.pm3 = Proxmark3::open(&self.port).ok();
             }
-            if let Some(pm3) = self.pm3.as_mut() {
-                match pm3.connect() {
-                    Ok(card) => {
-                        let uid = hex_upper(&card.uid);
-                        match &want {
-                            Some(w) if *w != uid => {
-                                break Err("This is a different card - put the card of this vault on the reader.".to_string());
-                            }
-                            _ => break Ok(()),
-                        }
+            let connected = match self.pm3.as_mut().map(|p| p.connect()) {
+                Some(Ok(card)) => Some(card.uid),
+                Some(Err(desfire::TransportError::Reader(_))) => {
+                    self.pm3 = None;
+                    None
+                }
+                _ => None,
+            };
+            if let Some(uid) = connected {
+                match (&want, self.identify(&uid)) {
+                    (None, _) => break Ok(()),
+                    (Some(w), Some(id)) if *w == id => break Ok(()),
+                    (Some(_), Some(_)) => {
+                        break Err(
+                            "This is a different card - put the card of this vault on the reader."
+                                .to_string(),
+                        );
                     }
-                    Err(desfire::TransportError::Reader(_)) => self.pm3 = None,
-                    Err(_) => {}
+                    // Random UID, vault ID not readable now: try again.
+                    (Some(_), None) => {}
                 }
             }
             if start.elapsed() > CARD_WAIT {
@@ -1149,6 +1270,7 @@ impl Worker {
                     | Cmd::AgentRemove(_)
                     | Cmd::AgentStop
                     | Cmd::CardInfo
+                    | Cmd::PiccLock
             )
         {
             self.finished(
@@ -1282,6 +1404,28 @@ impl Worker {
                 });
                 self.finished("remove", r);
             }
+            Cmd::Copy(id) => match &self.vault {
+                Some(v) => {
+                    let Some(m) = v.entries().iter().find(|m| m.id == id).cloned() else {
+                        return self.finished("copy", Err("No such entry.".into()));
+                    };
+                    if matches!(m.kind, Kind::Bip39 | Kind::SshKey) {
+                        return self.finished(
+                            "copy",
+                            Err("Seeds and SSH keys are not copied to the clipboard.".into()),
+                        );
+                    }
+                    let Some(secret) = v.reveal(id) else {
+                        return self.finished("copy", Err("Entry unreadable.".into()));
+                    };
+                    let text = Zeroizing::new(String::from_utf8_lossy(&secret).into_owned());
+                    (self.out)(Out::Copy {
+                        label: m.label.clone(),
+                        text,
+                    });
+                }
+                None => self.finished("copy", Err("The vault is locked.".into())),
+            },
             Cmd::Reveal(id) => match &self.vault {
                 Some(v) => {
                     let Some(m) = v.entries().iter().find(|m| m.id == id).cloned() else {
@@ -1330,13 +1474,28 @@ impl Worker {
                 // the next poll, as always.
             }
             Cmd::CardInfo => {
-                let r = self.card_info();
+                let r = self.card_info(None);
                 match r {
                     Ok(json) => (self.out)(Out::CardInfo(json)),
                     Err(e) => self.finished("info", Err(e)),
                 }
             }
+            Cmd::PiccUnlock { current } => {
+                let r = self.card_info(Some(&current));
+                match r {
+                    Ok(json) => {
+                        self.picc_unlocked = Some((self.card_id.clone(), current));
+                        (self.out)(Out::CardInfo(
+                            json.replace("\"unlocked\":false", "\"unlocked\":true"),
+                        ));
+                        self.finished("piccUnlock", Ok("Card settings unlocked.".into()));
+                    }
+                    Err(e) => self.finished("piccUnlock", Err(e)),
+                }
+            }
+            Cmd::PiccLock => self.picc_unlocked = None,
             Cmd::PiccChangeKey { current, new } => {
+                let next = new.clone();
                 let r = self.picc(&current, |d| {
                     let Some(desfire::picc::PiccKey::Aes(k)) =
                         desfire::picc::PiccKey::from_hex(&new, true)
@@ -1350,6 +1509,10 @@ impl Worker {
                         })?;
                     Ok("PICC master key changed to AES-128 and verified.".into())
                 });
+                if r.is_ok() {
+                    // Stays unlocked - with the new key.
+                    self.picc_unlocked = Some((self.card_id.clone(), next));
+                }
                 self.finished("picc", r);
             }
             Cmd::PiccSettings {
@@ -1373,6 +1536,21 @@ impl Worker {
                     d.picc_enable_random_uid().map_err(|e| e.to_string())?;
                     Ok("Random UID enabled (permanent).".into())
                 });
+                if r.is_ok() {
+                    // From now on the card shows a new UID at every contact:
+                    // recognise it by its vault ID, not as a new card.
+                    if let Some(card) = self.pm3.as_mut().and_then(|p| p.connect().ok()) {
+                        if let Some(id) = self.identify(&card.uid) {
+                            if let Some((u, _)) = self.picc_unlocked.as_mut() {
+                                if *u == self.card_id {
+                                    *u = id.clone();
+                                }
+                            }
+                            self.view.card_uid = hex_upper(&card.uid);
+                            self.card_id = id;
+                        }
+                    }
+                }
                 self.finished("picc", r);
             }
             Cmd::PiccFormat { current } => {
@@ -1427,6 +1605,41 @@ impl Worker {
                                 Ok("Security key added and verified on the card.".into())
                             })
                         }),
+                };
+                self.finished("slots", r);
+            }
+            Cmd::RegisterInAdvance {
+                name,
+                pin_on_unlock,
+                pin,
+            } => {
+                let r = self.register_in_advance(
+                    &name,
+                    pin_on_unlock,
+                    pin.as_deref().map(|p| p.as_str()),
+                );
+                self.finished("registerKey", r);
+            }
+            Cmd::AddRegistered(name) => {
+                let r = match vault::fido::list_registered()
+                    .into_iter()
+                    .find(|k| k.name == name)
+                {
+                    None => Err("This registered key is gone (its file was removed).".into()),
+                    Some(key) => key.slot().map_err(|e| e.to_string()).and_then(|(kind, kek)| {
+                        self.with_vault(|v, d| {
+                            v.change_slots(d, |v| {
+                                v.add_slot(kind.clone(), &vault::Factor::Kek(&kek))?;
+                                let i = v.header().slots.len() - 1;
+                                v.set_slot_name(i, &key.name)
+                            })
+                            .map_err(|e| e.to_string())?;
+                            Ok(format!(
+                                "\u{201c}{}\u{201d} added without the key. Try it at the vault once when you have it at hand.",
+                                key.name
+                            ))
+                        })
+                    }),
                 };
                 self.finished("slots", r);
             }
@@ -1498,16 +1711,17 @@ impl Worker {
         }
         // Refresh the view after every command - only from the card the
         // view is about (while cloning, the new card may be on the reader).
-        let uid = self.view.card_uid.clone();
         let fido = self.view.fido_key_present;
         if self.clone.is_some() {
             let mut v = self.view.clone();
             self.clone_view(&mut v);
             self.emit_view(v);
-        } else if !uid.is_empty() {
-            if let Some(p) = self.pm3.as_mut() {
-                if p.connect().is_ok_and(|c| hex_upper(&c.uid) == uid) {
-                    self.refresh(&uid, fido);
+        } else if !self.card_id.is_empty() {
+            if let Some(card) = self.pm3.as_mut().and_then(|p| p.connect().ok()) {
+                if let Some(id) = self.identify(&card.uid) {
+                    if id == self.card_id {
+                        self.refresh(&hex_upper(&card.uid), &id, fido);
+                    }
                 }
             }
         }
@@ -1519,33 +1733,74 @@ impl Worker {
         current: &str,
         f: impl FnOnce(&mut Desfire<&mut Proxmark3>) -> Result<String, String>,
     ) -> Result<String, String> {
-        let mut d = self.reconnect()?;
-        let (_, kt) = d.picc_key_settings().unwrap_or((
-            desfire::picc::KeySettings::FACTORY,
-            desfire::picc::PiccKeyType::Tdes,
-        ));
-        let key = desfire::picc::PiccKey::from_hex(current, kt == desfire::picc::PiccKeyType::Aes)
-            .ok_or("The current PICC master key is not valid hex of the right length.")?;
-        match d.picc_authenticate(&key) {
-            Ok(_) => {}
-            Err(desfire::Error::Status { sw2: 0xAE, .. }) => {
-                return Err("Wrong PICC master key.".into());
+        // Empty: the key the card settings were unlocked with.
+        let key = if current.is_empty() {
+            match &self.picc_unlocked {
+                Some((id, k)) if *id == self.card_id => k.clone(),
+                _ => return Err("Unlock the card settings with the PICC master key first.".into()),
             }
-            Err(e) => return Err(e.to_string()),
-        }
+        } else {
+            Zeroizing::new(current.to_string())
+        };
+        // Authenticating is retried after radio glitches (a wrong key is
+        // not); what `f` changes on the card is never repeated blindly.
+        let mut tries = 0;
+        let mut d = loop {
+            let mut d = self.reconnect()?;
+            match d.picc_authenticate_hex(&key) {
+                Ok(_) => break d,
+                Err(e) if e.is_glitch() && tries < 3 => {
+                    tries += 1;
+                    drop(d);
+                    std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+                }
+                Err(e) => return Err(picc_error(e, "Wrong PICC master key.")),
+            }
+        };
         f(&mut d)
     }
 
-    fn card_info(&mut self) -> Result<String, String> {
+    /// Card information; with `key` (the PICC master key, hex) - or the key
+    /// the card settings were unlocked with - also the settings and
+    /// applications of a card that hides them.
+    fn card_info(&mut self, key: Option<&str>) -> Result<String, String> {
+        let stored = match &self.picc_unlocked {
+            Some((id, k)) if key.is_none() && *id == self.card_id => Some(k.clone()),
+            _ => None,
+        };
+        if let Some(k) = stored {
+            match self.card_info_report(Some(&k)) {
+                Ok(json) => return Ok(json.replace("\"unlocked\":false", "\"unlocked\":true")),
+                // Key no longer valid (changed elsewhere): locked again.
+                Err(_) => self.picc_unlocked = None,
+            }
+        }
+        self.card_info_report(key)
+    }
+
+    fn card_info_report(&mut self, key: Option<&str>) -> Result<String, String> {
         let uid_hex = self.view.card_uid.clone();
         let uid: Vec<u8> = (0..uid_hex.len())
             .step_by(2)
             .filter_map(|i| u8::from_str_radix(&uid_hex[i..i + 2], 16).ok())
             .collect();
         let ats = self.ats.clone();
-        let mut d = self.reconnect()?;
-        let r = d.card_report(&uid).map_err(|e| e.to_string())?;
-        drop(d);
+        // Read-only: retried after radio glitches (a wrong key is not).
+        let mut tries = 0;
+        let r = loop {
+            let mut d = self.reconnect()?;
+            let r = match key {
+                None => d.card_report(&uid),
+                Some(k) => d.card_report_with_key(&uid, k),
+            };
+            match r {
+                Err(e) if e.is_glitch() && tries < 3 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+                }
+                r => break r.map_err(|e| picc_error(e, "Wrong PICC master key."))?,
+            }
+        };
         Ok(report_json(&r, &uid, &ats))
     }
 
@@ -1784,6 +2039,34 @@ impl Worker {
         })
     }
 
+    /// Register the plugged-in key in advance and save it (public data).
+    /// Answers "pinRequired" if the key needs its PIN and none was given.
+    fn register_in_advance(
+        &self,
+        name: &str,
+        pin_on_unlock: bool,
+        pin: Option<&str>,
+    ) -> Result<String, String> {
+        if name.trim().is_empty() {
+            return Err("Give the key a name.".into());
+        }
+        let mut c = self.usb_key()?;
+        let need_pin = pin_on_unlock || c.info().make_credential_needs_pin();
+        let token = if need_pin {
+            let pin = pin.ok_or("pinRequired")?;
+            Some(c.pin_token(pin).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let key = vault::fido::register(&mut c, token.as_ref(), name, pin_on_unlock)
+            .map_err(|e| e.to_string())?;
+        vault::fido::save_registered(&key).map_err(|e| e.to_string())?;
+        Ok(format!(
+            "\u{201c}{}\u{201d} is registered and checked. You can now add it to vaults without it.",
+            key.name
+        ))
+    }
+
     /// Register the plugged-in security key for a new slot. Answers
     /// "pinRequired" if the key needs its PIN and none was given.
     fn register_key(
@@ -1932,7 +2215,8 @@ fn methods(h: &vault::Header) -> String {
             SlotKind::Fido2 {
                 password: Some(_), ..
             } => "fido2+password",
-            SlotKind::Fido2 { .. } => "fido2",
+            SlotKind::Fido2 { .. } | SlotKind::Fido2Registered { .. } => "fido2",
+            SlotKind::Unknown { .. } => continue,
         };
         if !m.contains(&n) {
             m.push(n);
@@ -1984,19 +2268,31 @@ fn slots_json(h: &vault::Header, vault: Option<&Vault>) -> String {
                         d.join(", "),
                     )
                 }
+                SlotKind::Fido2Registered { pin_required, .. } => {
+                    n_key += 1;
+                    (
+                        "fido2",
+                        format!("Security key {n_key}"),
+                        if *pin_required {
+                            "registered in advance; touch + PIN on every unlock"
+                        } else {
+                            "registered in advance; touch to unlock"
+                        }
+                        .to_string(),
+                    )
+                }
+                SlotKind::Unknown { .. } => (
+                    "unknown",
+                    "Unknown unlock method".to_string(),
+                    "from a newer DESFireVault - update to use it".to_string(),
+                ),
             };
             let name = vault.and_then(|v| v.name_for(&s.kind));
             let title = match name {
                 Some(n) => n.to_string(),
                 None => title,
             };
-            let pin = matches!(
-                s.kind,
-                SlotKind::Fido2 {
-                    pin_required: true,
-                    ..
-                }
-            );
+            let pin = s.kind.fido2().is_some_and(|f| f.2);
             format!(
                 "{{\"index\":{i},\"kind\":{},\"title\":{},\"detail\":{},\"named\":{},\"pin\":{pin}}}",
                 json_str(kind),
@@ -2054,16 +2350,24 @@ fn report_json(r: &desfire::picc::CardReport, uid: &[u8], ats: &[u8]) -> String 
             .copied()
             .unwrap_or(256)
     });
+    // A card switched to random UIDs uses that feature: DESFireVault then
+    // recognises it by its vault ID.
+    let random = is_random_uid(uid);
     let features: Vec<String> = v
         .features()
         .iter()
         .map(|f| {
+            let on = random && f.name == "Random UID";
             format!(
                 "{{\"name\":{},\"available\":{},\"used\":{},\"note\":{},\"detail\":{}}}",
                 json_str(&tr(f.name)),
                 b(f.available),
-                b(f.used),
-                json_str(&tr(f.note)),
+                b(f.used || on),
+                json_str(&tr(if on {
+                    "switched on for this card"
+                } else {
+                    f.note
+                })),
                 json_str(&tr(f.detail))
             )
         })
@@ -2104,7 +2408,7 @@ fn report_json(r: &desfire::picc::CardReport, uid: &[u8], ats: &[u8]) -> String 
         None => "null".into(),
     };
     format!(
-        "{{\"generation\":{},\"uid\":{},\"randomUid\":{},\"hw\":\"{:02X}.{:02X}\",\"sw\":\"{:02X}.{:02X}\",\"storage\":{},\"free\":{},\"production\":{},\"batch\":\"{}\",\"certification\":{},\"originality\":\"{}\",\"originalityText\":{},\"settings\":{},\"applications\":{},\"features\":[{}],\"notes\":{},\"ats\":\"{}\",\"fsc\":{},\"ev2\":{}}}",
+        "{{\"generation\":{},\"uid\":{},\"randomUid\":{},\"hw\":\"{:02X}.{:02X}\",\"sw\":\"{:02X}.{:02X}\",\"storage\":{},\"free\":{},\"production\":{},\"batch\":\"{}\",\"certification\":{},\"originality\":\"{}\",\"originalityText\":{},\"settings\":{},\"settingsHidden\":{},\"applications\":{},\"features\":[{}],\"notes\":{},\"ats\":\"{}\",\"fsc\":{},\"ev2\":{},\"unlocked\":false}}",
         json_str(&tr(v.generation())),
         json_str(&hex_upper(uid)),
         b(uid.len() == 4 && uid.first() == Some(&0x08)),
@@ -2123,6 +2427,7 @@ fn report_json(r: &desfire::picc::CardReport, uid: &[u8], ats: &[u8]) -> String 
         orig_state,
         json_str(&orig_text),
         settings,
+        b(r.hidden),
         apps,
         features.join(","),
         json_str(

@@ -20,7 +20,7 @@ jobs:
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk
+        run: dnf -y -q install git nodejs openssh-clients jq curl gnupg2 gawk rpm
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

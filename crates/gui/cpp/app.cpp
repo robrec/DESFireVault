@@ -1,8 +1,10 @@
 #include "desfirevault-gui/cpp/app.h"
+#include "desfirevault-gui/cpp/clipboard.h"
 #include "desfirevault-gui/src/app.cxx.h"
 
 #include <QApplication>
 #include <QIcon>
+#include <QLoggingCategory>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QTranslator>
@@ -28,11 +30,26 @@ public:
 };
 }
 
+bool request_quit()
+{
+    QCoreApplication *app = QCoreApplication::instance();
+    if (!app) {
+        return false;
+    }
+    // Queued: runs in the main thread's event loop, like closing the app.
+    return QMetaObject::invokeMethod(app, &QCoreApplication::quit, Qt::QueuedConnection);
+}
+
 int run_app()
 {
     static int argc = 1;
     static char arg0[] = "desfirevault-gui";
     static char *argv[] = {arg0, nullptr};
+    // Our hardening (PR_SET_DUMPABLE = 0, no ptrace by other processes)
+    // keeps the desktop portal from reading /proc/<pid>/root, so Qt warns
+    // "Failed to register with host portal" at every start - wanted, not a
+    // fault (#25). QT_LOGGING_RULES still overrides this.
+    QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.services.warning=false"));
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("desfirevault"));
     QApplication::setApplicationDisplayName(QStringLiteral("DESFireVault"));
@@ -43,6 +60,8 @@ int run_app()
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
     }
+    // A secret copied to the clipboard does not outlive the app.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { clipboard_clear(); });
     QQmlApplicationEngine engine;
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/org/desfirevault/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) {

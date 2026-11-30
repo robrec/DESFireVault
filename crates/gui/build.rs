@@ -14,6 +14,7 @@ fn main() {
         "qml/VaultSettingsPage.qml",
         "qml/AgentPage.qml",
         "qml/AboutPage.qml",
+        "qml/ObserverLogPage.qml",
     ]))
     // Tray icons (scripts/make_tray_icons.py), next to the QML files:
     // qrc:/qt/qml/org/desfirevault/icons/...
@@ -37,7 +38,8 @@ fn main() {
     .qt_module("QuickControls2")
     .qt_module("Widgets")
     .files(["src/backend.rs", "src/app.rs"])
-    .cpp_file("cpp/app.cpp");
+    .cpp_file("cpp/app.cpp")
+    .cpp_file("cpp/clipboard.cpp");
     // GCC 16 warns about Qt's own headers (qchar.h: "defining 'QChar', which
     // previously failed to be complete in a SFINAE context"). Not our code
     // and harmless; silence only this warning, only where it exists.

@@ -18,7 +18,7 @@ Summary: Store seeds and passphrases encrypted on MIFARE DESFire cards and impla
 Version: %{pkg_version}
 Release: 1.%{pkg_build}.git%{pkg_commit}%{?dist}
 License: GPL-3.0-or-later
-URL:     https://git.63656e63307265.dev/bartzi/DESFireVault
+URL:     https://github.com/robrec/DESFireVault
 
 # git archive of the checkout, and the vendored Rust crates (cargo vendor)
 Source0: %{name}-%{version}.tar.gz
@@ -46,6 +46,7 @@ BuildRequires: cmake(Qt6QuickControls2)
 Requires: systemd-udev
 # GUI runtime: Kirigami and KDE's Qt Quick style
 Requires: kf6-kirigami
+Requires: kf6-kirigami-addons
 Requires: kf6-qqc2-desktop-style
 Requires: qt6-qtdeclarative
 # Tray icons are SVG files.
@@ -92,13 +93,38 @@ install -Dm0644 packaging/70-desfirevault-proxmark3.rules %{buildroot}%{_udevrul
 
 %files
 %license LICENSE
-%doc README.md DESIGN.md
+%doc README.md DESIGN.md CHANGELOG.md sbom/desfirevault.cdx.json
 %{_bindir}/desfirevault
 %{_bindir}/desfirevault-gui
 %{_datadir}/applications/org.desfirevault.DESFireVault.desktop
 %{_udevrulesdir}/70-desfirevault-proxmark3.rules
 
 %changelog
+* Mon Nov 30 2026 bartzi - 1.2.8-1
+- Documentation for the public repository (README, DESIGN)
+* Mon Nov 30 2026 bartzi - 1.2.7-1
+- Onlooker warning and log name the capturing program, binary and PID
+* Mon Nov 30 2026 bartzi - 1.2.6-1
+- Clipboard read counter starts with the first real paste
+- No internal git server address in SBOM, RPM, About page and README;
+  issue links to GitHub
+* Mon Nov 30 2026 bartzi - 1.2.5-1
+- Security keys registered in advance, added without the key (#30)
+- Onlooker log with unseen counter; copy to the clipboard for 15 s
+- Ctrl-C no longer crashes; fewer console warnings (#25)
+- Every green push to main gives a Gitea test release with the RPM
+* Mon Nov 30 2026 bartzi - 1.2.4-1
+- Unlock page keeps the password when the security key asks for its PIN;
+  PIN field in place from the start (open if every key needs it)
+- Card information marks a switched-on random UID as used
+* Mon Nov 30 2026 bartzi - 1.2.3-1
+- Card with a hidden application list: settings read with the PICC key,
+  AES key no longer taken for DES, CLI keeps the real settings (#28)
+- Card settings page redesigned; changed PICC key locks it until unlocked
+- SBOM (CycloneDX) in the repository, the releases and the package
+- README demo as animated GIF
+- Random-UID cards recognised by their vault ID (no more lock loop);
+  radio glitches such as ILLEGAL_COMMAND_CODE retried
 * Sun Nov 29 2026 bartzi - 1.2.2-1
 - Docs in English (README, DESIGN, CHANGELOG, docs/CRYPTO.md,
   docs/SECURITY-FEATURES.md) (#27)

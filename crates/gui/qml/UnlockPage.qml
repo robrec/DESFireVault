@@ -16,7 +16,14 @@ Kirigami.ScrollablePage {
     readonly property bool hasPassword: methods.indexOf("password") >= 0
     readonly property bool hasRecovery: methods.indexOf("recovery") >= 0
     readonly property bool twoFactor: backend.twoFactor
+    // From the public header: does every security key of this vault ask for
+    // its PIN ("PIN on every unlock")? Then the PIN field is open from the
+    // start. Otherwise it stays greyed out until the key asks for it - a
+    // key can also demand its PIN by its own settings.
+    readonly property var keySlots: JSON.parse(backend.slotsJson).filter(s => s.kind === "fido2" || s.kind === "fido2+password")
+    readonly property bool pinAlways: keySlots.length > 0 && keySlots.every(s => s.pin)
     property bool needPin: false
+    readonly property bool pinOpen: pinAlways || needPin
     property bool needSecondFactor: false
     property bool showRecovery: false
 
@@ -37,12 +44,17 @@ Kirigami.ScrollablePage {
         target: page.backend
         function onFinished(op, ok, message) {
             if (op !== "unlock") return;
+            // "PIN needed" and "second factor needed" are questions, not
+            // failures: keep what was typed and ask only for the missing part.
             if (message === "pinRequired") {
                 page.needPin = true;
                 pin.forceActiveFocus();
-            } else if (message === "passwordRequired") {
+                return;
+            }
+            if (message === "passwordRequired") {
                 page.needSecondFactor = true;
                 secondPassword.forceActiveFocus();
+                return;
             }
             if (!ok) {
                 password.text = "";
@@ -123,10 +135,13 @@ Kirigami.ScrollablePage {
         }
         Kirigami.PasswordField {
             id: pin
-            visible: page.hasKey && page.needPin
+            // Always in place for a vault with a key (no jumping layout);
+            // in a two-factor vault only while the key is being used.
+            visible: page.hasKey && (!page.twoFactor || useKey.checked)
+            enabled: page.pinOpen
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: column.controlWidth
-            placeholderText: qsTr("Security key PIN")
+            placeholderText: page.pinOpen ? qsTr("Security key PIN") : qsTr("Security key PIN – only if the key asks for it")
             onAccepted: page.twoFactor ? page.unlockTwo() : page.unlockWithKey()
         }
         // Older "key + password" slots ask for the password with the key.

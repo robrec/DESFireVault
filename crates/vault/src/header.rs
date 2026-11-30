@@ -37,6 +37,10 @@ const WRAPPED_LEN: usize = 32 + 16;
 const KIND_PASSWORD: u8 = 1;
 const KIND_RECOVERY: u8 = 2;
 const KIND_FIDO2: u8 = 3;
+const KIND_FIDO2_REGISTERED: u8 = 4;
+/// Every slot ends with nonce [24] | wrapped [48]; an unknown kind keeps
+/// whatever comes before as its public parameters.
+const SLOT_TAIL: usize = 24 + WRAPPED_LEN;
 
 /// Public parameters of a key slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +59,23 @@ pub enum SlotKind {
         pin_required: bool,
         password: Option<([u8; 16], Argon2Params)>,
     },
+    /// A FIDO2 key registered in advance (issue #30): added without the key
+    /// being there, through the public key derived from its hmac-secret for
+    /// `hmac_salt` (see [`crate::registered`]). `ephemeral` is this slot's
+    /// own key-agreement key; `recipient` the registered public key.
+    Fido2Registered {
+        credential_id: Vec<u8>,
+        hmac_salt: [u8; 32],
+        pin_required: bool,
+        recipient: [u8; 33],
+        ephemeral: [u8; 33],
+    },
+    /// A kind this version does not know (made by a newer DESFireVault):
+    /// kept unchanged, cannot be used here.
+    Unknown {
+        code: u8,
+        public: Vec<u8>,
+    },
 }
 
 impl SlotKind {
@@ -63,6 +84,8 @@ impl SlotKind {
             SlotKind::Password { .. } => KIND_PASSWORD,
             SlotKind::Recovery { .. } => KIND_RECOVERY,
             SlotKind::Fido2 { .. } => KIND_FIDO2,
+            SlotKind::Fido2Registered { .. } => KIND_FIDO2_REGISTERED,
+            SlotKind::Unknown { code, .. } => *code,
         }
     }
 
@@ -75,6 +98,28 @@ impl SlotKind {
             SlotKind::Fido2 {
                 password: Some(_), ..
             } => "FIDO2 security key + password",
+            SlotKind::Fido2Registered { .. } => "FIDO2 security key (registered in advance)",
+            SlotKind::Unknown { .. } => "unknown unlock method (from a newer DESFireVault)",
+        }
+    }
+
+    /// FIDO2 parameters of a security-key slot of either kind:
+    /// `(credential_id, hmac_salt, pin_required, needs_password)`.
+    pub fn fido2(&self) -> Option<(&[u8], &[u8; 32], bool, bool)> {
+        match self {
+            SlotKind::Fido2 {
+                credential_id,
+                hmac_salt,
+                pin_required,
+                password,
+            } => Some((credential_id, hmac_salt, *pin_required, password.is_some())),
+            SlotKind::Fido2Registered {
+                credential_id,
+                hmac_salt,
+                pin_required,
+                ..
+            } => Some((credential_id, hmac_salt, *pin_required, false)),
+            _ => None,
         }
     }
 
@@ -105,6 +150,21 @@ impl SlotKind {
                     params(out, p);
                 }
             }
+            SlotKind::Fido2Registered {
+                credential_id,
+                hmac_salt,
+                pin_required,
+                recipient,
+                ephemeral,
+            } => {
+                out.push(credential_id.len() as u8);
+                out.extend_from_slice(credential_id);
+                out.extend_from_slice(hmac_salt);
+                out.push(u8::from(*pin_required));
+                out.extend_from_slice(recipient);
+                out.extend_from_slice(ephemeral);
+            }
+            SlotKind::Unknown { public, .. } => out.extend_from_slice(public),
         }
     }
 
@@ -139,7 +199,30 @@ impl SlotKind {
                     password,
                 }
             }
-            _ => return Err(Error::Format("unknown key slot type")),
+            KIND_FIDO2_REGISTERED => {
+                let n = usize::from(r.u8()?);
+                let credential_id = r.take(n)?.to_vec();
+                let hmac_salt = r.array()?;
+                let flags = r.u8()?;
+                SlotKind::Fido2Registered {
+                    credential_id,
+                    hmac_salt,
+                    pin_required: flags & 1 != 0,
+                    recipient: r.array()?,
+                    ephemeral: r.array()?,
+                }
+            }
+            // Newer kinds: everything before nonce and wrapped key.
+            _ => {
+                let n =
+                    r.b.len()
+                        .checked_sub(SLOT_TAIL)
+                        .ok_or(Error::Format("slot too short"))?;
+                SlotKind::Unknown {
+                    code,
+                    public: r.take(n)?.to_vec(),
+                }
+            }
         })
     }
 }
@@ -194,6 +277,10 @@ pub enum Factor<'a> {
         hmac_secret: &'a [u8],
         password: Option<&'a [u8]>,
     },
+    /// The KEK itself, for a slot of a security key registered in advance:
+    /// made with the registered public key while the key is not there
+    /// ([`crate::registered::wrap_for`]). Accepted for that kind only.
+    Kek(&'a Locked),
 }
 
 impl Header {
@@ -262,6 +349,19 @@ impl Header {
                     (Some(_), None) => return Err(Error::WrongFactor),
                 }
                 kdf::hkdf(&ikm, vault_id, b"DFV1 kek fido2", kek.as_mut());
+            }
+            (
+                SlotKind::Fido2Registered {
+                    recipient,
+                    ephemeral,
+                    ..
+                },
+                Factor::Fido2 { hmac_secret, .. },
+            ) => {
+                return crate::registered::kek_from_secret(hmac_secret, recipient, ephemeral);
+            }
+            (SlotKind::Fido2Registered { .. }, Factor::Kek(k)) => {
+                kek.as_mut().copy_from_slice(k.as_ref());
             }
             _ => return Err(Error::WrongFactor),
         }
@@ -411,6 +511,7 @@ impl Header {
                 (SlotKind::Password { .. }, Factor::Password(_))
                     | (SlotKind::Recovery { .. }, Factor::Recovery(_))
                     | (SlotKind::Fido2 { .. }, Factor::Fido2 { .. })
+                    | (SlotKind::Fido2Registered { .. }, Factor::Fido2 { .. })
             );
             if fits {
                 match self.open_slot_full(i, factor) {
@@ -545,6 +646,45 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
     use crate::share::Secret;
+
+    #[test]
+    fn unknown_slot_kinds_are_kept_and_skipped() {
+        // A header from a newer version with a slot kind 9: it decodes, the
+        // slot survives re-encoding byte for byte, and it opens nothing.
+        let secret = Secret::single(&Locked::from_slice(&[5u8; 32]));
+        let mut h = Header::new();
+        h.add_slot(
+            SlotKind::Recovery { salt: [1; 16] },
+            &Factor::Recovery(&RecoveryKey::generate()),
+            &secret,
+        )
+        .unwrap();
+        let mut raw = h.encode();
+        // Append a kind-9 slot by hand: public "hello", nonce, wrapped key.
+        let mut p = b"hello".to_vec();
+        p.extend_from_slice(&[0xAB; SLOT_TAIL]);
+        raw.push(9);
+        raw.extend_from_slice(&(p.len() as u16).to_le_bytes());
+        raw.extend_from_slice(&p);
+        let n_pos = PREFIX_LEN + 1 + 16;
+        raw[n_pos] += 1;
+        let body_len = (raw.len() - PREFIX_LEN) as u16;
+        raw[4..6].copy_from_slice(&body_len.to_le_bytes());
+        let d = Header::decode(&raw).unwrap();
+        assert_eq!(d.slots.len(), 2);
+        assert_eq!(
+            d.slots[1].kind,
+            SlotKind::Unknown {
+                code: 9,
+                public: b"hello".to_vec()
+            }
+        );
+        assert_eq!(d.encode(), raw);
+        assert!(matches!(
+            d.find_slot(&Factor::Password(b"x")),
+            Err(Error::WrongFactor)
+        ));
+    }
 
     fn fast() -> Argon2Params {
         Argon2Params::MINIMUM

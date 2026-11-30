@@ -99,6 +99,27 @@ pub mod status {
     pub const ADDITIONAL_FRAME: u8 = 0xAF;
 }
 
+impl Error {
+    /// A radio glitch rather than an answer: the reader lost the card for a
+    /// moment, or a command reached the card out of order (it answers
+    /// ILLEGAL_COMMAND_CODE, e.g. a continuation frame after the card was
+    /// reset, or COMMAND_ABORTED / LENGTH_ERROR for a broken frame). Worth
+    /// a reconnect and a second try. Not included: AUTHENTICATION_ERROR,
+    /// which may mean a wrong key - retrying that only counts as more
+    /// failed attempts.
+    pub fn is_glitch(&self) -> bool {
+        matches!(
+            self,
+            Error::Transport(_)
+                | Error::Malformed(_)
+                | Error::Status {
+                    sw2: 0x1C | 0x7E | 0xCA,
+                    ..
+                }
+        )
+    }
+}
+
 /// Human-readable name for a DESFire status byte.
 pub fn status_name(sw2: u8) -> &'static str {
     match sw2 {

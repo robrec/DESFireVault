@@ -344,6 +344,28 @@ pub fn restore_stale() -> Result<bool, Error> {
 /// very start of `main`, before any thread exists, so every later thread
 /// inherits the blocked signals.
 pub fn release_on_termination(also: fn()) {
+    release_on_termination_graceful(|| false, also);
+}
+
+/// The signal that asked the process to end (SIGTERM, SIGINT, SIGHUP), if
+/// one did - for the exit code `128 + signal`.
+pub fn termination_signal() -> Option<i32> {
+    match SIGNAL.load(std::sync::atomic::Ordering::SeqCst) {
+        0 => None,
+        s => Some(s),
+    }
+}
+
+static SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// [`release_on_termination`] for a program with its own main loop (the
+/// Qt app): on the signal, `quit` asks that loop to end; the program then
+/// cleans up and exits from its main thread as usual. Exiting from the
+/// signal thread while Qt still runs tore down Qt's globals under its feet
+/// (segfault on Ctrl-C, issue #25). If `quit` returns false, or the program
+/// has not ended within 5 seconds, it falls back to `also`, [`release`]
+/// and exit right here.
+pub fn release_on_termination_graceful(quit: fn() -> bool, also: fn()) {
     // SAFETY: signal set handling with valid pointers to a local set.
     let set = unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -362,6 +384,10 @@ pub fn release_on_termination(also: fn()) {
             let mut sig: libc::c_int = 0;
             // SAFETY: valid pointers to the copied set and a local int.
             if unsafe { libc::sigwait(&set, &mut sig) } == 0 {
+                SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+                if quit() {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
                 also();
                 if let Err(e) = release() {
                     eprintln!("could not bring the network back: {e}");

@@ -9,16 +9,30 @@ Kirigami.Dialog {
     id: dialog
     title: qsTr("Secret")
     standardButtons: Kirigami.Dialog.Close
+    customFooterActions: [
+        Kirigami.Action {
+            visible: dialog.kind !== "bip39" && dialog.kind !== "ssh" && dialog.backend !== null
+            text: qsTr("Copy (15 s)")
+            icon.name: "edit-copy"
+            onTriggered: {
+                dialog.backend.copySecret(dialog.entryId);
+                dialog.close();
+            }
+        }
+    ]
     padding: Kirigami.Units.largeSpacing
     preferredWidth: Kirigami.Units.gridUnit * 26
 
     readonly property int showSeconds: 30
+    property var backend: null
+    property int entryId: -1
     property string kind: ""
     property string secret: ""
     property var words: []
     property int left: showSeconds
 
     function show(id, k, text) {
+        entryId = id;
         kind = k;
         secret = text;
         words = k === "bip39" ? text.split(" ") : [];

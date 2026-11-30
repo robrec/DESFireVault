@@ -824,9 +824,6 @@ de: Zufällige UID eingeschaltet (dauerhaft).
 en: Card formatted.
 de: Karte formatiert.
 
-en: The current PICC master key is not valid hex of the right length.
-de: Der aktuelle PICC-Masterkey ist kein gültiger Hex-Wert der richtigen Länge.
-
 en: Wrong PICC master key.
 de: Falscher PICC-Masterkey.
 
@@ -1687,9 +1684,6 @@ de: Die Kopie ist fertig. Bewahren Sie sie sicher und getrennt vom Original auf.
 en: Now take the original away and put the new card on the reader.
 de: Nehmen Sie jetzt das Original weg und legen Sie die neue Karte auf.
 
-en: The PICC master key of the original is not valid hex of the right length.
-de: Der PICC-Masterkey des Originals ist kein gültiges Hex der richtigen Länge.
-
 en: Only an AES PICC master key is copied; the original still has the factory key type.
 de: Kopiert wird nur ein AES-PICC-Masterkey; das Original hat noch den Werks-Schlüsseltyp.
 
@@ -1714,9 +1708,6 @@ de: Tresor auf die neue Karte kopiert und geprüft.
 
 en: Enter the current PICC master key of the new card.
 de: Geben Sie den aktuellen PICC-Masterkey der neuen Karte ein.
-
-en: The current PICC master key of the new card is not valid hex of the right length.
-de: Der aktuelle PICC-Masterkey der neuen Karte ist kein gültiges Hex der richtigen Länge.
 
 en: The vault is on the new card, but its PICC master key was wrong - the card protection was not copied. Change it in the card settings.
 de: Der Tresor liegt auf der neuen Karte, aber ihr PICC-Masterkey war falsch – der Kartenschutz wurde nicht übernommen. Ändern Sie ihn in den Karteneinstellungen.
@@ -2018,3 +2009,249 @@ de: Zufälligen AES-Schlüssel erzeugen
 
 en: Enter my own AES key (hex)
 de: Eigenen AES-Schlüssel eingeben (hex)
+
+en: The PICC master key is not valid hex of the right length.
+de: Der PICC-Hauptschlüssel ist kein gültiges Hex in der richtigen Länge.
+
+en: These settings affect the whole card, not only the vault. You alone keep the PICC master key – DESFireVault does not store it and cannot recover it.
+de: Diese Einstellungen betreffen die ganze Karte, nicht nur den Tresor. Den PICC-Hauptschlüssel verwahren allein Sie – DESFireVault speichert ihn nicht und kann ihn nicht wiederherstellen.
+
+en: UID %1
+de: UID %1
+
+en: Changed – the card does not tell its type while it hides its settings.
+de: Geändert – die Karte nennt seinen Typ nicht, solange sie ihre Einstellungen versteckt.
+
+en: Unknown
+de: Unbekannt
+
+en: %1 – factory type, publicly known (16 zero bytes) if never changed.
+de: %1 – Werkstyp, öffentlich bekannt (16 Null-Bytes), falls nie geändert.
+
+en: %1 – changed.
+de: %1 – geändert.
+
+en: Unlocked
+de: Entsperrt
+
+en: Open
+de: Offen
+
+en: Locked
+de: Gesperrt
+
+en: With your PICC master key, for this card until it is taken away or you leave this page.
+de: Mit Ihrem PICC-Hauptschlüssel, für diese Karte, bis sie weggenommen wird oder Sie diese Seite verlassen.
+
+en: Factory key type: a change uses the factory key once you confirm it.
+de: Werksschlüssel-Typ: Eine Änderung verwendet den Werksschlüssel, sobald Sie sie bestätigen.
+
+en: The card hides its settings. Unlock them with the current PICC master key to see and change them.
+de: Die Karte versteckt ihre Einstellungen. Entsperren Sie sie mit dem aktuellen PICC-Hauptschlüssel, um sie zu sehen und zu ändern.
+
+en: Unlock with the current PICC master key to change the settings.
+de: Mit dem aktuellen PICC-Hauptschlüssel entsperren, um die Einstellungen zu ändern.
+
+en: Unlock …
+de: Entsperren …
+
+en: Hidden by the card
+de: Von der Karte versteckt
+
+en: Unlock to see the current values.
+de: Entsperren, um die aktuellen Werte zu sehen.
+
+en: Hide the application list
+de: Anwendungsliste verstecken
+
+en: Nobody without the PICC key can see which applications – e.g. a vault – are on the card. Other tools that list applications need the key too.
+de: Niemand ohne den PICC-Schlüssel sieht, welche Anwendungen – z. B. ein Tresor – auf der Karte sind. Andere Programme, die Anwendungen auflisten, brauchen den Schlüssel dann auch.
+
+en: Other programs may create applications
+de: Andere Programme dürfen Anwendungen anlegen
+
+en: On: the card stays usable for other applications without sharing your PICC key. Off: anything new – also a vault – needs the key.
+de: An: Die Karte bleibt für andere Anwendungen nutzbar, ohne Ihren PICC-Schlüssel weiterzugeben. Aus: Alles Neue – auch ein Tresor – braucht den Schlüssel.
+
+en: Apply changes …
+de: Änderungen übernehmen …
+
+en: Nobody without it can format the card or delete applications. If you lose it, the card can never be reset – on an implant that is permanent.
+de: Niemand ohne ihn kann die Karte formatieren oder Anwendungen löschen. Geht er verloren, lässt sich die Karte nie mehr zurücksetzen – bei einem Implantat dauerhaft.
+
+en: Erase and irreversible
+de: Löschen und Unumkehrbares
+
+en: Deletes ALL applications, including any vault, and frees the memory. The PICC master key and the settings stay.
+de: Löscht ALLE Anwendungen, auch einen Tresor, und gibt den Speicher frei. PICC-Hauptschlüssel und Einstellungen bleiben.
+
+en: Switch to random UID …
+de: Auf zufällige UID umstellen …
+
+en: The card can no longer be tracked by its UID – nor recognised by door locks and other systems that know it. CANNOT BE UNDONE.
+de: Die Karte lässt sich nicht mehr über ihre UID verfolgen – aber auch Türschlösser und andere Systeme, die sie kennen, erkennen sie nicht mehr. NICHT RÜCKGÄNGIG ZU MACHEN.
+
+en: Unlock card settings
+de: Karteneinstellungen entsperren
+
+en: Current PICC master key of card %1. The card checks it; DESFireVault keeps it only while this page is open and the card stays on the reader.
+de: Aktueller PICC-Hauptschlüssel der Karte %1. Die Karte prüft ihn; DESFireVault behält ihn nur, solange diese Seite offen ist und die Karte auf dem Leser liegt.
+
+en: Application list: %1. New applications: %2.
+de: Anwendungsliste: %1. Neue Anwendungen: %2.
+
+en: hidden, only with the PICC key
+de: versteckt, nur mit dem PICC-Schlüssel
+
+en: visible to anyone
+de: für alle sichtbar
+
+en: anyone may create them
+de: darf jeder anlegen
+
+en: The card answers every reader with a new random ID from now on. Systems that know it by its UID no longer recognise it. Not even the PICC key or formatting can undo this.
+de: Die Karte antwortet ab jetzt jedem Leser mit einer neuen zufälligen ID. Systeme, die sie an ihrer UID erkennen, erkennen sie nicht mehr. Weder der PICC-Schlüssel noch Formatieren machen das rückgängig.
+
+en: Deletes ALL applications on card %1, including any vault. Secrets stored only there are lost.
+de: Löscht ALLE Anwendungen auf der Karte %1, auch einen Tresor. Geheimnisse, die nur dort liegen, sind verloren.
+
+en: Uses the factory key (16 zero bytes). The card is asked only now.
+de: Verwendet den Werksschlüssel (16 Null-Bytes). Die Karte wird erst jetzt gefragt.
+
+en: Change key
+de: Schlüssel ändern
+
+en: The new key is AES-128. It is not derived from your vault password, so a forgotten password does not also lock the card. Write it down and keep it apart from the card.
+de: Der neue Schlüssel ist AES-128. Er wird nicht aus Ihrem Tresor-Passwort abgeleitet, ein vergessenes Passwort sperrt also nicht auch die Karte. Schreiben Sie ihn auf und bewahren Sie ihn getrennt von der Karte auf.
+
+en: Card settings unlocked.
+de: Karteneinstellungen entsperrt.
+
+en: Unlock the card settings with the PICC master key first.
+de: Entsperren Sie die Karteneinstellungen zuerst mit dem PICC-Hauptschlüssel.
+
+en: Current value hidden by the card – unlock to see it.
+de: Aktueller Wert von der Karte versteckt – zum Ansehen entsperren.
+
+en: Security key PIN – only if the key asks for it
+de: PIN des Security-Keys – nur wenn der Key danach fragt
+
+en: switched on for this card
+de: für diese Karte eingeschaltet
+
+en: 1 new event in the onlooker log: something could watch while DESFireVault ran.
+de: 1 neues Ereignis im Mitleser-Protokoll: Während DESFireVault lief, hätte etwas mitsehen können.
+
+en: %1 new events in the onlooker log: something could watch while DESFireVault ran.
+de: %1 neue Ereignisse im Mitleser-Protokoll: Während DESFireVault lief, hätte etwas mitsehen können.
+
+en: Seen
+de: Gesehen
+
+en: Onlooker log (%1 new)
+de: Mitleser-Protokoll (%1 neu)
+
+en: Onlooker log
+de: Mitleser-Protokoll
+
+en: since %1 – still going on
+de: seit %1 – dauert noch an
+
+en: %1 to %2
+de: %1 bis %2
+
+en: Mark all as seen
+de: Alle als gesehen markieren
+
+en: Clear log
+de: Protokoll leeren
+
+en: Clear the onlooker log?
+de: Mitleser-Protokoll leeren?
+
+en: All past events are deleted. Ones still going on stay.
+de: Alle vergangenen Ereignisse werden gelöscht. Noch andauernde bleiben.
+
+en: Nothing logged
+de: Nichts protokolliert
+
+en: When a screen recorder, screen sharing, remote access or a program reading the keyboard shows up while DESFireVault runs, it is listed here with the time.
+de: Taucht eine Bildschirmaufnahme, Bildschirmfreigabe, ein Fernzugriff oder ein Programm, das die Tastatur liest, auf, während DESFireVault läuft, steht es hier mit Uhrzeit.
+
+en: new
+de: neu
+
+en: Copy to the clipboard (cleared after 15 s)
+de: In die Zwischenablage kopieren (nach 15 s gelöscht)
+
+en: Copy (15 s)
+de: Kopieren (15 s)
+
+en: “%1” is in the clipboard – cleared in %2 s.
+de: „%1“ ist in der Zwischenablage – wird in %2 s gelöscht.
+
+en: %1 keeps a history of the clipboard and may keep a copy.
+de: %1 führt einen Verlauf der Zwischenablage und behält eventuell eine Kopie.
+
+en: Clear now
+de: Jetzt löschen
+
+en: Seeds and SSH keys are not copied to the clipboard.
+de: Seeds und SSH-Schlüssel werden nicht in die Zwischenablage kopiert.
+
+en: Security keys registered in advance
+de: Vorab registrierte Security-Keys
+
+en: A backup key kept elsewhere (deposit box, family, friends) can be registered once and then added to vaults without fetching it. Only public data is saved on this computer.
+de: Ein Backup-Key, der woanders liegt (Schließfach, Familie, Freunde), lässt sich einmal registrieren und danach ohne ihn zu holen in Tresore einbinden. Auf diesem Rechner werden nur öffentliche Daten gespeichert.
+
+en: PIN on every unlock
+de: PIN bei jedem Entsperren
+
+en: Add to this vault
+de: Zu diesem Tresor hinzufügen
+
+en: No key registered yet.
+de: Noch kein Key registriert.
+
+en: Register a key for later …
+de: Key für später registrieren …
+
+en: Register a key for later
+de: Key für später registrieren
+
+en: Register
+de: Registrieren
+
+en: Plug in only the key to register. It is asked three times (touch it when it blinks): to register, and to check it right away.
+de: Stecken Sie nur den zu registrierenden Key ein. Er wird dreimal gefragt (berühren, wenn er blinkt): zum Registrieren und um es gleich zu prüfen.
+
+en: Name, e.g. "YubiKey in the deposit box"
+de: Name, z. B. „YubiKey im Schließfach“
+
+en: Ask for the key's PIN on every unlock (fixed now, cannot be changed later)
+de: Bei jedem Entsperren nach der PIN des Keys fragen (wird jetzt festgelegt, später nicht änderbar)
+
+en: Good to know: all vaults with this registered key share one secret of the key. Whoever captures it once (malware while unlocking) could open all of them, not only one. The key itself is still needed to get that secret. Vaults with it need DESFireVault 1.2.5 or newer.
+de: Gut zu wissen: Alle Tresore mit diesem registrierten Key teilen sich ein Geheimnis des Keys. Wer es einmal abgreift (Schadsoftware beim Entsperren), könnte alle öffnen, nicht nur einen. Um an das Geheimnis zu kommen, braucht man aber weiterhin den Key selbst. Tresore damit brauchen DESFireVault 1.2.5 oder neuer.
+
+en: This registered key is gone (its file was removed).
+de: Dieser registrierte Key ist weg (seine Datei wurde gelöscht).
+
+en: Give the key a name.
+de: Geben Sie dem Key einen Namen.
+
+en: registered in advance; touch + PIN on every unlock
+de: vorab registriert; Berühren + PIN bei jedem Entsperren
+
+en: registered in advance; touch to unlock
+de: vorab registriert; Berühren zum Entsperren
+
+en: Unknown unlock method
+de: Unbekannte Entsperrmethode
+
+en: from a newer DESFireVault - update to use it
+de: von einer neueren DESFireVault-Version – zum Verwenden aktualisieren
+
+en: Read %1× since (pasted, or by another program).
+de: Seitdem %1× gelesen (eingefügt oder von einem anderen Programm).

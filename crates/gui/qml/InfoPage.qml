@@ -100,8 +100,8 @@ Kirigami.ScrollablePage {
                 wrapMode: Text.WordWrap
             }
             QQC2.Label { Kirigami.FormData.label: qsTr("Applications listable:"); text: page.info && page.info.settings ? (page.info.settings.freeDirectory ? qsTr("by anyone") : qsTr("only with the PICC key")) : qsTr("no") }
-            QQC2.Label { Kirigami.FormData.label: qsTr("Free app creation:"); text: page.info && page.info.settings ? (page.info.settings.freeCreate ? qsTr("allowed") : qsTr("only with the PICC key")) : "" }
-            QQC2.Label { Kirigami.FormData.label: qsTr("Settings changeable:"); text: page.info && page.info.settings ? (page.info.settings.changeable ? qsTr("yes") : qsTr("no (frozen)")) : "" }
+            QQC2.Label { Kirigami.FormData.label: qsTr("Free app creation:"); text: page.info && page.info.settings ? (page.info.settings.freeCreate ? qsTr("allowed") : qsTr("only with the PICC key")) : page.info && page.info.settingsHidden ? qsTr("hidden (needs the PICC key)") : "" }
+            QQC2.Label { Kirigami.FormData.label: qsTr("Settings changeable:"); text: page.info && page.info.settings ? (page.info.settings.changeable ? qsTr("yes") : qsTr("no (frozen)")) : page.info && page.info.settingsHidden ? qsTr("hidden (needs the PICC key)") : "" }
             QQC2.Label {
                 Kirigami.FormData.label: qsTr("Applications:")
                 text: !page.info || page.info.applications === null ? qsTr("hidden (needs the PICC key)")

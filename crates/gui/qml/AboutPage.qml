@@ -11,7 +11,8 @@ Kirigami.ScrollablePage {
     required property var backend
     title: qsTr("About DESFireVault")
 
-    readonly property string gitUrl: "https://git.63656e63307265.dev/bartzi/DESFireVault"
+    // The public copy (the project's own git server stays internal).
+    readonly property string gitUrl: "https://github.com/robrec/DESFireVault"
 
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing * 2
@@ -76,15 +77,15 @@ Kirigami.ScrollablePage {
             spacing: Kirigami.Units.largeSpacing
             Kirigami.UrlButton {
                 text: qsTr("Cryptography and formats")
-                url: page.gitUrl + "/src/branch/main/docs/CRYPTO.md"
+                url: page.gitUrl + "/blob/main/docs/CRYPTO.md"
             }
             Kirigami.UrlButton {
                 text: qsTr("Security features per card type")
-                url: page.gitUrl + "/src/branch/main/docs/SECURITY-FEATURES.md"
+                url: page.gitUrl + "/blob/main/docs/SECURITY-FEATURES.md"
             }
             Kirigami.UrlButton {
                 text: qsTr("Changes per version")
-                url: page.gitUrl + "/src/branch/main/CHANGELOG.md"
+                url: page.gitUrl + "/blob/main/CHANGELOG.md"
             }
         }
 

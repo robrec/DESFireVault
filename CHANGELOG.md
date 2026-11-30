@@ -1,9 +1,162 @@
 # Changelog
 
 All changes per version. Every new version gets a section
-`## <version> – <date>` here; the release pipeline puts it into the Gitea and
-the GitHub release and stops if it is missing. Changes that are not released
-yet go under `## Unreleased`. Numbers like (#12) are Gitea issues.
+`## <version> – <date>` here; the release pipeline puts it into the release
+text and stops if it is missing. Changes that are not released yet go under
+`## Unreleased`. Numbers like (#12) are issues of the working repository,
+not of the public GitHub repository.
+
+## 1.2.8 – 2026-11-30
+
+### Documentation
+- README and DESIGN rewritten for the public repository: installation
+  from the releases (x86_64 and aarch64, checking checksums and signature),
+  how releases are made, the features since 1.2.3; internal infrastructure
+  details removed.
+
+## 1.2.7 – 2026-11-30
+
+### Changed
+- Onlooker warning and log name who is capturing the screen (or using the
+  camera or microphone): program name, program file and process ID, also
+  for programs that put their name only on their PipeWire client (e.g.
+  Spectacle, browsers sharing through the desktop portal). The process ID
+  comes from the socket credentials and cannot be faked by the program.
+
+## 1.2.6 – 2026-11-30
+
+### Changed
+- The address of the project's own git server is gone from everything
+  public: the SBOM, the About page (source code, issues and documentation
+  now link to the GitHub repository), the RPM's URL and the README
+  (install instructions refer to the repository file attached to every
+  release). The GitHub copy leaves out the repository file and stops if
+  the address shows up anywhere it would copy.
+
+### Fixed
+- Clipboard: the bar said "Pasted 3×" right after copying, without any
+  pasting. The desktop itself reads a new clipboard entry at once (Qt,
+  KDE's clipboard history, KWin's bridge to X11 programs), and every text
+  format asked for counted on its own. Now reads in the first second do
+  not count and reads close together count once: the number starts at 1
+  with the first real paste or another program reading it.
+
+## 1.2.5 – 2026-11-30
+
+### New
+- Security keys registered in advance (#30): register a backup key once
+  (Vault settings → "Register a key for later …", CLI
+  `desfirevault register-key <name>`) and add it to vaults later without
+  having it at hand ("Add to this vault", CLI `add-fido2 --registered
+  <name>`). Only public data is kept (`~/.config/desfirevault/keys`): a
+  public key derived from the key's hmac-secret; the vault slot is made
+  with an ephemeral P-256 key agreement and opens only with the key.
+  Two-factor can be switched without fetching the key. All vaults with the
+  same registered key share one secret of the key – the price of not
+  needing it at hand; the app says so.
+- Unlock methods of a kind this version does not know (from a newer
+  DESFireVault) are kept unchanged and skipped instead of making the vault
+  unreadable.
+- Every green push to `main` gives a Gitea pre-release `build-<run>` with
+  the signed RPM, SBOM and checksums (the newest five are kept).
+- Onlooker log: every time a screen recorder, screen sharing, remote access
+  or a program reading the keyboard shows up while DESFireVault runs, it is
+  logged with the program and the time it started and ended (menu
+  "Onlooker log", kept in `~/.local/state/desfirevault/observers.log`).
+  New events are counted at the top of the window until marked as seen.
+- Copy to the clipboard (entry list and the shown secret), without showing
+  it on screen: cleared after 15 seconds, when the vault locks and when the
+  app quits – only if it still holds the secret. A bar at the top counts
+  down and says how often it was pasted. Marked as a password for KDE's
+  clipboard history (Klipper does not keep it); clipboard-history programs
+  such as CopyQ or cliphist are named as a warning. Not for seeds and SSH
+  keys.
+
+### Fixed
+- The app crashed (segmentation fault) when ended with Ctrl-C or SIGTERM:
+  the signal thread exited the process while Qt was still running. Now
+  the signal ends Qt's event loop and the app cleans up as on "Quit"
+  (network back, SSH agent and clipboard emptied). (#25)
+- Console warnings: "Created graphical object was not placed in the
+  graphics scene" at every page change (pages now get the page stack as
+  parent), and the desktop portal warning at start, which is a wanted
+  effect of the process hardening and is no longer printed. (#25)
+
+## 1.2.4 – 2026-11-30
+
+### Fixed
+- Unlocking with a password and a security key with PIN (two-factor): when
+  the key asked for its PIN, the password was cleared and had to be typed
+  again. The page now keeps what was typed and only asks for the PIN.
+- Card information: "Random UID" was not marked as used on a card that has
+  it switched on (DESFireVault recognises such a card by its vault ID);
+  it now shows "used" and "switched on for this card", also in
+  `desfirevault picc info`.
+
+### Changed
+- Unlock page: the PIN field of the security key is in place from the
+  start. If every key of the vault asks for its PIN on every unlock (known
+  from the vault header), it is open right away; otherwise it stays greyed
+  out until the key asks for it.
+
+## 1.2.3 – 2026-11-30
+
+### New
+- SBOM (software bill of materials, CycloneDX 1.5) in the repository
+  (`sbom/desfirevault.cdx.json`, written by `scripts/sbom.py`), attached to
+  every release as `desfirevault-<version>.cdx.json` and installed with the
+  RPM. The pipeline stops at a release tag whose SBOM does not match
+  `Cargo.lock`.
+- Test builds: every green push to `main` is published as a signed RPM
+  in a dnf repository of its own (`desfirevault-testing.repo`), so a fix
+  can be tried before the next release. Releases are not affected.
+
+### Changed
+- Card settings page redesigned (KDE form cards): card and key state at the
+  top, then "Directory and applications", "PICC master key" and "Erase and
+  irreversible", each with a short explanation instead of long paragraphs.
+- A card with a changed PICC master key is locked: its settings are shown
+  greyed out with "Unlock …". Enter the current key once (password or hex);
+  the card checks it, and the settings – also hidden ones – can be seen and
+  changed without typing the key for every action. It is forgotten when the
+  card is taken away, on "Lock" and when you leave the page. A card with the
+  factory key type stays open; the factory key is used only for an action
+  you confirm.
+- The RPM requires `kf6-kirigami-addons`.
+- Card settings: the PICC master key row has an icon like the others.
+
+### Fixed
+- Random UID: the card answers every reader contact with a new UID, and
+  the app took it for a different card each time – it locked the vault
+  every few seconds and would not unlock it ("not the same card"). A card
+  with random UIDs is now recognised by its vault ID (public, no key
+  needed); switching a card to random UID keeps it recognised.
+- "ILLEGAL_COMMAND_CODE" now and then (a radio glitch: a command reached
+  the card out of order): such errors are retried automatically, with up to
+  five attempts and longer pauses, also for the card information and the
+  PICC master key. A change itself is never repeated blindly.
+- A vault was shown as "unfinished setup" after a single failed read; the
+  header is now read again several times first, and the card of an open
+  vault is never shown as unfinished.
+- A card that hides its application list: the card settings showed the
+  factory defaults instead of the real settings, and "Apply …" stayed
+  disabled. The card only shows its settings with the PICC master key; the
+  page now says so and reads them with the key ("Show with the PICC key
+  …"). The card information shows "hidden" instead of guessing. (#28)
+- On such a card an AES PICC master key was taken for a DES key and
+  refused as wrong – changing the key or the settings, the random UID and
+  formatting failed. The key is now tried as AES and as Triple DES. (#28)
+- CLI `desfirevault picc settings` on such a card started from the factory
+  settings and could have reset the other setting; it now reads the real
+  settings with the PICC master key first. (#28)
+- Copy to a second card: an original or a new card hiding its applications
+  is recognised (the original only stopped with a card error, a hidden
+  new card was checked again and again).
+
+### Documentation
+- README: the demo is now an animated GIF of the five main steps (GitHub
+  does not play a video embedded from the repository); the video file is
+  gone.
 
 ## 1.2.2 – 2026-11-29
 

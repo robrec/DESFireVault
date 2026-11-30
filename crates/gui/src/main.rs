@@ -7,12 +7,15 @@ mod app;
 mod autostart;
 mod backend;
 mod i18n;
+mod observer_log;
 mod worker;
 
 fn main() {
     // Before any thread: log out / kill brings a network back that was
     // switched off for an open vault (see the netguard crate).
-    netguard::release_on_termination(sshagent::release_quietly);
+    // Ctrl-C / SIGTERM end the Qt event loop; cleanup then runs below, in
+    // this thread (issue #25: exiting from the signal thread segfaulted).
+    netguard::release_on_termination_graceful(app::ffi::request_quit, sshagent::release_quietly);
     // No core dumps, no ptrace by other processes of this user.
     if let Err(e) = vault::secmem::harden_process() {
         eprintln!("warning: could not harden process: {e}");
@@ -39,5 +42,8 @@ fn main() {
     if let Err(e) = netguard::release() {
         eprintln!("could not switch the network back on: {e}");
     }
-    std::process::exit(code);
+    std::process::exit(match netguard::termination_signal() {
+        Some(sig) => 128 + sig,
+        None => code,
+    });
 }

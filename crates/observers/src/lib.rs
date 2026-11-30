@@ -159,15 +159,57 @@ struct Node {
     state: String,
     camera: bool,
     app: Option<String>,
+    client: Option<u64>,
 }
 
-fn nodes(json: &str) -> (Vec<Node>, Vec<(u64, u64)>) {
+/// A PipeWire client: the program behind a node. `pid` comes from the
+/// socket credentials (`pipewire.sec.pid`), which the program cannot fake.
+#[derive(Default)]
+struct Client {
+    name: Option<String>,
+    binary: Option<String>,
+    pid: Option<u64>,
+}
+
+/// "Name (binary, PID n)" for the program behind `node`: the node's own
+/// application name, else its client's; binary and PID from the client.
+fn who(node: &Node, clients: &std::collections::HashMap<u64, Client>) -> Option<String> {
+    let c = node.client.and_then(|id| clients.get(&id));
+    let name = node
+        .app
+        .clone()
+        .or_else(|| c.and_then(|c| c.name.clone()))
+        .or_else(|| c.and_then(|c| c.binary.clone()))?;
+    let mut extra = Vec::new();
+    if let Some(b) = c.and_then(|c| c.binary.as_deref())
+        && !b.eq_ignore_ascii_case(&name)
+    {
+        extra.push(b.to_string());
+    }
+    if let Some(pid) = c.and_then(|c| c.pid) {
+        extra.push(format!("PID {pid}"));
+    }
+    Some(if extra.is_empty() {
+        name
+    } else {
+        format!("{name} ({})", extra.join(", "))
+    })
+}
+
+type Graph = (
+    Vec<Node>,
+    Vec<(u64, u64)>,
+    std::collections::HashMap<u64, Client>,
+);
+
+fn nodes(json: &str) -> Graph {
     let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(json)
     else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Default::default());
     };
     let mut nodes = Vec::new();
     let mut links = Vec::new();
+    let mut clients = std::collections::HashMap::new();
     for o in &items {
         let info = &o["info"];
         let props = &info["props"];
@@ -183,7 +225,25 @@ fn nodes(json: &str) -> (Vec<Node>, Vec<(u64, u64)>) {
                         || name.starts_with("v4l2_")
                         || name.starts_with("libcamera"),
                     app: s("application.name").or(s("application.process.binary")),
+                    client: props["client.id"]
+                        .as_u64()
+                        .or_else(|| props["client.id"].as_str().and_then(|v| v.parse().ok())),
                 });
+            }
+            Some("PipeWire:Interface:Client") => {
+                let num = |k: &str| {
+                    props[k]
+                        .as_u64()
+                        .or_else(|| props[k].as_str().and_then(|v| v.parse().ok()))
+                };
+                clients.insert(
+                    o["id"].as_u64().unwrap_or(0),
+                    Client {
+                        name: s("application.name").filter(|n| !n.is_empty()),
+                        binary: s("application.process.binary").filter(|n| !n.is_empty()),
+                        pid: num("pipewire.sec.pid").or(num("application.process.id")),
+                    },
+                );
             }
             Some("PipeWire:Interface:Link") => {
                 let out = info["output-node-id"].as_u64();
@@ -195,20 +255,21 @@ fn nodes(json: &str) -> (Vec<Node>, Vec<(u64, u64)>) {
             _ => {}
         }
     }
-    (nodes, links)
+    (nodes, links, clients)
 }
 
 /// Findings from a `pw-dump` JSON document.
 pub fn pipewire_findings(json: &str) -> Vec<Finding> {
-    let (nodes, links) = nodes(json);
+    let (nodes, links, clients) = nodes(json);
     let running = |n: &&Node| n.state == "running";
-    // Who consumes the output of `src`? (apps linked to it)
+    // Who consumes the output of `src`? (programs linked to it, named by
+    // their node or, if the node has no name, by their PipeWire client)
     let consumers = |src: u64| -> Vec<String> {
         let mut v: Vec<String> = links
             .iter()
             .filter(|(a, _)| *a == src)
             .filter_map(|(_, b)| nodes.iter().find(|n| n.id == *b))
-            .filter_map(|n| n.app.clone())
+            .filter_map(|n| who(n, &clients))
             .collect();
         v.sort();
         v.dedup();
@@ -243,7 +304,7 @@ pub fn pipewire_findings(json: &str) -> Vec<Finding> {
                 },
             ));
         } else if n.class == "Stream/Input/Audio"
-            && let Some(app) = &n.app
+            && let Some(app) = who(n, &clients)
         {
             out.push(f(
                 Level::Info,
@@ -301,6 +362,40 @@ const CALL_APPS: &[&str] = &[
     "slack",
     "jitsi-meet",
 ];
+/// Clipboard managers that keep a history of everything copied (KDE's
+/// Klipper is not among them: it honours the password hint DESFireVault
+/// sets, and it runs inside plasmashell anyway).
+const CLIPBOARD_KEEPERS: &[&str] = &[
+    "copyq",
+    "cliphist",
+    "clipman",
+    "clipse",
+    "clipcat",
+    "clipcatd",
+    "gpaste-daemon",
+    "diodon",
+    "parcellite",
+    "clipit",
+    "greenclip",
+    "xfce4-clipman",
+    "wl-clip-persist",
+    // `wl-paste --watch ...` feeds most of the Wayland history tools.
+    "wl-paste",
+];
+
+/// Programs of this user that may keep or read everything copied to the
+/// clipboard (names, without duplicates).
+pub fn clipboard_readers() -> Vec<String> {
+    let mut v: Vec<String> = own_processes()
+        .into_iter()
+        .map(|p| p.name)
+        .filter(|n| CLIPBOARD_KEEPERS.contains(&n.as_str()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// Programs that read input devices for good reasons.
 const INPUT_OK: &[&str] = &["kwin_wayland", "Xorg", "Xwayland", "systemd-logind"];
 
@@ -493,6 +588,24 @@ mod tests {
         assert_eq!(f[1].level, Level::Caution);
         assert!(f[1].text.contains("Zoom"));
         assert_eq!(f[2].level, Level::Info);
+        // A consumer without a name on its node: named by its client.
+        let client = r#"{"id":50,"type":"PipeWire:Interface:Client","info":{"props":{"application.name":"Spectacle","application.process.binary":"spectacle","pipewire.sec.pid":4711}}}"#;
+        let by_client = format!(
+            "[{},{},{},{}]",
+            node(
+                10,
+                "Video/Source",
+                "running",
+                r#","node.name":"kwin-screencast""#
+            ),
+            node(12, "Stream/Input/Video", "running", r#","client.id":50"#),
+            client,
+            link(10, 12)
+        );
+        assert_eq!(
+            pipewire_findings(&by_client)[0].text,
+            "Your screen is being shared or recorded by Spectacle (PID 4711)."
+        );
         // Idle / suspended sources are not reported.
         let quiet = format!(
             "[{},{}]",

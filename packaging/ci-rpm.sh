@@ -18,6 +18,8 @@ if [[ "$ref" == refs/tags/v* ]]; then
     fi
     # No release without its CHANGELOG.md section (fails here, before the build).
     packaging/changelog.sh "$version" > /dev/null
+    # ... nor with an SBOM that does not match Cargo.lock and the spec.
+    scripts/sbom.py --check
 fi
 
 packaging/build-rpm.sh "$run"

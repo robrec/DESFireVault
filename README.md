@@ -6,9 +6,11 @@ Meant as a backup or, with an implant, as a vault you always carry with you.
 
 > **Status:** version 1.2 – CLI and KDE app, DESFire EV2/EV3 (EV1 with
 > limitations, tested on a real EV1 key fob), password, FIDO2 security key
-> over USB and recovery key, two-factor (2 of n), warning about onlookers,
-> network disconnect and SSH agent as opt-ins, start in the tray. A young
-> project: please store **test seeds only** for now.
+> over USB (also registered in advance, for a backup key kept elsewhere)
+> and recovery key, two-factor (2 of n), warning about onlookers with a
+> log, clipboard copy that clears itself, network disconnect and SSH agent
+> as opt-ins, start in the tray. A young project: please store **test
+> seeds only** for now.
 
 Concept and decisions: [DESIGN.md](DESIGN.md). Cryptography and data formats
 byte by byte, for other tools and auditors: [docs/CRYPTO.md](docs/CRYPTO.md)
@@ -95,27 +97,25 @@ Read-only. Useful for implants, which are very sensitive to position.
 
 ## Installation (Fedora)
 
-Signed RPMs from the Gitea registry (aarch64; x86_64 is built only on
-request, see CI/CD):
+Every [release](https://github.com/robrec/DESFireVault/releases) carries
+signed RPMs for **x86_64 and aarch64**, the public key
+`RPM-GPG-KEY-desfirevault`, `SHA256SUMS` with its signature
+`SHA256SUMS.asc`, and the SBOM `desfirevault-<version>.cdx.json`.
+
+Check the download, then install:
 
 ```sh
-sudo dnf config-manager addrepo --overwrite \
-  --from-repofile=https://git.63656e63307265.dev/api/packages/bartzi/generic/desfirevault-repo/1/desfirevault.repo
-sudo dnf install desfirevault
+gpg --import RPM-GPG-KEY-desfirevault
+gpg --verify SHA256SUMS.asc SHA256SUMS      # "Good signature" from the key below
+sha256sum -c --ignore-missing SHA256SUMS    # the files you downloaded: OK
+
+sudo rpm --import RPM-GPG-KEY-desfirevault
+sudo dnf install ./desfirevault-*.x86_64.rpm   # or .aarch64.rpm
 ```
 
-Please use this repo file, not the one Gitea generates
-(`…/rpm/desfirevault.repo`): that one names only the registry key, which
-signs the metadata, not the packages; dnf then stops with "Import of the key
-didn't help, wrong key?". Ours names both keys and checks the metadata too
-(`repo_gpgcheck=1`). `--overwrite` replaces a Gitea repo file that is
-already set up.
-
-**Updating:** `sudo dnf upgrade --refresh desfirevault`. Without `--refresh`
-dnf uses cached repo data; the repo file (from the first release after
-1.1.0) lets it expire after one minute, older ones after dnf's default of 48
-hours. An existing repo file gets this with
-`sudo dnf config-manager setopt gitea-bartzi-desfirevault.metadata_expire=1m`.
+**Updating:** download the new release and install it the same way
+(`sudo dnf install ./desfirevault-<new version>-*.rpm`); dnf replaces the
+older version.
 
 Signing key: `packaging/RPM-GPG-KEY-desfirevault`, fingerprint
 `93DA 4BAD DF47 A67B 9E33 0CB0 0F36 2AD6 49BE E59A`. The package ships a
@@ -135,16 +135,14 @@ udev rule that grants the logged-in user access to the Proxmark3 (no
   </tr>
 </table>
 
-The screenshots and the video show the German version of the app.
+The screenshots and the demo show the German version of the app.
 
-**Demo video** (52 s): place the card, unlock with password and security key,
-entries, menu and vault settings. The red warning stays at the top the whole
-time – the screen is being recorded, after all ("Protection against
-onlookers").
+**Demo** (animated): place the card, unlock with password and security key
+("Touch your security key"), the unlocked vault with its entries, vault
+settings. The red warning stays at the top the whole time – the screen was
+being recorded, after all ("Protection against onlookers").
 
-<video src="pictures/demo.webm" poster="pictures/demo-poster.png" controls width="432">
-  <a href="pictures/demo.webm"><img src="pictures/demo-poster.png" width="432" alt="Demo video: unlocking and using DESFireVault (click opens the video)"></a>
-</video>
+<img src="pictures/demo.gif" width="432" alt="Demo: place the card, unlock with password and security key, entries, vault settings">
 
 ```sh
 desfirevault-gui            # or ./target/release/desfirevault-gui
@@ -192,23 +190,38 @@ Menu on the left:
 - **Vault settings:** view, name and remove unlock methods, "Which key is
   this?", change the password, add a recovery key and more security keys,
   two-factor on/off (confirmed with two methods, all methods stay), turn the
-  PIN of a security key on/off later, copy to a second card, backup to a
-  file, disconnect the network while open, delete the vault. An empty card
+  PIN of a security key on/off later, **register a security key in
+  advance** and add it to vaults later without having it at hand (e.g. a
+  backup key in a deposit box; only public data is kept), copy to a second
+  card, backup to a file, disconnect the network while open, delete the
+  vault. An empty card
   can also be set up from a backup file. SSH keys go into the SSH agent with
   a button in the entry list.
 - **Card information:** generation, features (with explanations), memory,
   authenticity (NXP).
 - **Card settings:** PICC opt-ins with explanations (master key – derived
   from a password, random, or your own hex value –, directory, free
-  applications, random UID, format). How the key is derived from the
-  password is documented in DESIGN.md for other tools.
+  applications, random UID, format). On a card with a changed PICC master
+  key the settings are locked (greyed out) until you unlock them once with
+  the current key; the app keeps it only while the page is open and the
+  card stays on the reader. How the key is derived from the password is
+  documented in DESIGN.md for other tools.
+- **Onlooker log:** when a screen recorder, screen sharing, remote access
+  or a program reading the keyboard showed up, with the program, its
+  process ID and the time; new events are counted at the top of the window
+  until marked as seen.
 - **Start at login, in the tray** (see above).
 - **About DESFireVault:** version, licence, contact, links to the source code
   and documentation.
 
 A bar at the bottom of the window shows card type, UID and free memory.
 Entries can be renamed (pencil); before showing a BIP39 seed the app asks
-explicitly. On EV1 and other non-EV3 cards a short orange banner points to
+explicitly. Passwords and notes can be **copied to the clipboard** without
+showing them: a bar counts down 15 seconds and says how often it was read
+since, then the clipboard is cleared (also when the vault locks or the app
+quits) – only if it still holds the secret. It is marked as a password for
+KDE's clipboard history; clipboard-history programs such as CopyQ are
+named as a warning. Seeds and SSH keys are not copied. On EV1 and other non-EV3 cards a short orange banner points to
 the card information, which explains what the card lacks.
 
 The app is in English and German; it follows the system language
@@ -409,31 +422,30 @@ Both tests write **only to cards whose UID is in `dev-cards.local`** (repo
 root, not in Git), one UID per line. That way they can never change an
 implant or a card with real data by accident.
 
-## CI/CD
+## How releases are made
 
-`.gitea/workflows/pipeline.yml`: tests on aarch64 plus `cargo deny`
-(security advisories, licences) → signed RPM → release. x86_64 runs only on
-request (variable `BUILD_X86`, `[x86]` in the commit message or the "x86" box
-under "Run workflow") and then goes into the release as well. Pushes only
-build and test; a release is made only from a tag `v<version>` (matching
-`Cargo.toml`) and only when all tests are green (details in DESIGN.md).
+Development happens in a separate working repository; this repository gets
+**one snapshot commit per release** (no development history), with its tag
+and a release carrying the packages.
 
-Every version needs a section in [CHANGELOG.md](CHANGELOG.md)
-(`## <version> – <date>`); without it the pipeline stops at the tag. The
-section then appears in the Gitea and the GitHub release
-(`packaging/changelog.sh`).
+Every release is built by the CI from its tag, and only if everything is
+green: formatting, `clippy -D warnings` and all tests on aarch64 (and
+x86_64 for releases built for both), `cargo deny` (security advisories,
+licences, sources), the RPM build with the tests again, signing. The tag
+has to match the version in `Cargo.toml`, and every version needs its
+section in [CHANGELOG.md](CHANGELOG.md) (`## <version> – <date>`), which
+becomes the release text (`packaging/changelog.sh`). RPMs are built offline
+from vendored crates (`cargo vendor`).
 
-Copy on GitHub (`robrec/DESFireVault`): every release `X.Y.0` is copied
-there by the pipeline after the release – as **one commit per release without
-the development history**, with tag and GitHub release including the signed
-RPMs. Other versions on request: tick "github" when starting the pipeline
-("Run workflow"), or start the "GitHub copy" workflow with the tag for a
-release that is already out. Secrets: `GH_DEPLOY_KEY` (deploy key with write
-access; enough for the code and the tag), optionally `GH_PUSH_TOKEN`
-(fine-grained token, "Contents: Read and write", this repo only) for the
-GitHub release with the RPMs – without it the release is skipped and can be
-made later with "GitHub copy". The GitHub repo has to be empty the first
-time.
+**SBOM:** [`sbom/desfirevault.cdx.json`](sbom/desfirevault.cdx.json) is the
+software bill of materials of the current version (CycloneDX 1.5): every
+Rust crate in `desfirevault` and `desfirevault-gui` with version, licence,
+SHA-256 from `Cargo.lock` and the dependency graph, build-only crates marked
+`excluded`, plus the system packages the RPM requires. `scripts/sbom.py`
+writes it (standard library and `cargo metadata` only, deterministic); a
+release stops if it does not match `Cargo.lock` (`scripts/sbom.py
+--check`). Each release carries it as `desfirevault-<version>.cdx.json` (in
+`SHA256SUMS`), and the RPM installs it under `/usr/share/doc/desfirevault/`.
 
 ## Layout
 
@@ -456,7 +468,7 @@ docs/            CRYPTO.md, SECURITY-FEATURES.md, test vectors
 ## Contact
 
 - Matrix room: [#desfirevault:hbme.sh](https://matrix.to/#/%23desfirevault:hbme.sh)
-- Problems and ideas: [issues](https://git.63656e63307265.dev/bartzi/DESFireVault/issues)
+- Problems and ideas: [issues](https://github.com/robrec/DESFireVault/issues)
 
 ## Licence
 

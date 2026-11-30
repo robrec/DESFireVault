@@ -42,14 +42,29 @@ fn section(title: &str, paragraphs: &[&str]) {
     }
 }
 
-/// Ask for the current PICC master key.
-fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<PiccKey> {
-    let (_, kt) = d
-        .picc_key_settings()
-        .unwrap_or((KeySettings::FACTORY, PiccKeyType::Tdes));
-    let aes = kt == PiccKeyType::Aes;
+/// The card's PICC key settings and key type; `None` if it hides them
+/// (directory listing off - only the PICC master key reads them).
+fn settings_or_hidden(d: &mut Desfire<Proxmark3>) -> Result<Option<(KeySettings, PiccKeyType)>> {
+    d.select_application(desfire::Aid::PICC)?;
+    match d.picc_key_settings() {
+        Ok(x) => Ok(Some(x)),
+        Err(e) if desfire::picc::needs_picc_key(&e) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Ask for the current PICC master key: the keys it can stand for (one,
+/// or for hex on a card hiding its key type, AES and Triple DES).
+fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<Vec<PiccKey>> {
+    let kt = settings_or_hidden(d)?.map(|(_, t)| t);
+    let aes = kt == Some(PiccKeyType::Aes);
     eprintln!();
-    eprintln!("The card's PICC master key is a {} key.", kt.label());
+    match kt {
+        Some(t) => eprintln!("The card's PICC master key is a {} key.", t.label()),
+        None => wrap(
+            "The card hides its settings, so it does not tell the type of its PICC master key.",
+        ),
+    }
     if !aes {
         wrap(
             "A card in factory state has a DES key of 16 zero bytes (NXP data sheet). \
@@ -58,11 +73,13 @@ fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<PiccKey> {
         let a = line("Current key: the (f)actory key, a (p)assword or a (h)ex key? [F/p/h] ")?;
         match a.to_lowercase().as_str() {
             "" | "f" => {
-                return Ok(PiccKey::from_hex(&"00".repeat(16), false).expect("factory key"));
+                return Ok(vec![
+                    PiccKey::from_hex(&"00".repeat(16), false).expect("factory key"),
+                ]);
             }
             "p" => {
                 let pw = secret_prompt("Current PICC password (hidden): ")?;
-                return Ok(PiccKey::Aes(AesKey(derive(&pw)?)));
+                return Ok(vec![PiccKey::Aes(AesKey(derive(&pw)?))]);
             }
             _ => {}
         }
@@ -70,14 +87,18 @@ fn ask_current_key(d: &mut Desfire<Proxmark3>) -> Result<PiccKey> {
         let a = line("Current key: a (p)assword or a (h)ex key? [P/h] ")?;
         if !a.eq_ignore_ascii_case("h") {
             let pw = secret_prompt("Current PICC password (hidden): ")?;
-            return Ok(PiccKey::Aes(AesKey(derive(&pw)?)));
+            return Ok(vec![PiccKey::Aes(AesKey(derive(&pw)?))]);
         }
     }
     let s = secret_prompt(&format!(
         "Current PICC master key ({} hex digits, hidden): ",
         if aes { "32" } else { "16 or 32" }
     ))?;
-    PiccKey::from_hex(&s, aes).context("not a valid key in hex")
+    let keys = PiccKey::candidates(&s, kt);
+    if keys.is_empty() {
+        bail!("not a valid key in hex");
+    }
+    Ok(keys)
 }
 
 /// AES PICC key from a password (Argon2id, see DESIGN.md).
@@ -85,6 +106,15 @@ fn derive(password: &str) -> Result<[u8; 16]> {
     eprintln!("  Deriving the key from the password (about a second) ...");
     let k = vault::kdf::picc_key_from_password(password)?;
     Ok(*k)
+}
+
+/// Authenticate with the first of `keys` the card accepts; returns it.
+fn auth_any(d: &mut Desfire<Proxmark3>, keys: Vec<PiccKey>) -> Result<PiccKey> {
+    match d.picc_authenticate_any(keys) {
+        Ok(k) => Ok(k),
+        Err(desfire::Error::Status { sw2: 0xAE, .. }) => bail!("wrong PICC master key"),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn auth(d: &mut Desfire<Proxmark3>, key: &PiccKey) -> Result<()> {
@@ -177,13 +207,20 @@ pub fn info(port: &str) -> Result<()> {
     }
     println!();
     println!("Features of this generation ([x] available, * used by DESFireVault):");
+    let random = uid.len() == 4 && uid[0] == 0x08;
     for f in v.features() {
+        // A card switched to random UIDs uses that feature.
+        let on = random && f.name == "Random UID";
         println!(
             "  [{}]{} {:<55} {}",
             if f.available { "x" } else { " " },
-            if f.used { "*" } else { " " },
+            if f.used || on { "*" } else { " " },
             f.name,
-            f.note
+            if on {
+                "switched on for this card"
+            } else {
+                f.note
+            }
         );
     }
     crate::vaultcmd::print_security_notes(v);
@@ -213,8 +250,8 @@ pub fn change_key(port: &str) -> Result<()> {
     );
     eprintln!();
     eprintln!("Card {}", hex::encode_upper(&uid));
-    let current = ask_current_key(&mut d)?;
-    auth(&mut d, &current)?;
+    let keys = ask_current_key(&mut d)?;
+    let current = auth_any(&mut d, keys)?;
     eprintln!("  Current key accepted.");
 
     let new = loop {
@@ -295,11 +332,7 @@ pub fn settings(port: &str, hide_directory: Option<bool>, free_create: Option<bo
         bail!("nothing to change: use --hide-directory on|off and/or --free-create on|off");
     }
     let (mut d, _uid) = open(port)?;
-    let (ks, _) = d
-        .picc_key_settings()
-        .unwrap_or((KeySettings::FACTORY, PiccKeyType::Tdes));
-    let mut new = ks;
-    if let Some(h) = hide_directory {
+    if hide_directory.is_some() {
         section(
             "Directory listing",
             &[
@@ -308,9 +341,8 @@ pub fn settings(port: &str, hide_directory: Option<bool>, free_create: Option<bo
                 "Consequence of hiding: other tools that list applications need your PICC key.",
             ],
         );
-        new = new.with(0x02, !h);
     }
-    if let Some(f) = free_create {
+    if free_create.is_some() {
         section(
             "Free application creation",
             &[
@@ -321,8 +353,36 @@ pub fn settings(port: &str, hide_directory: Option<bool>, free_create: Option<bo
                  the PICC key.",
             ],
         );
-        new = new.with(0x04, f);
     }
+    let apply = |ks: KeySettings| {
+        let mut new = ks;
+        if let Some(h) = hide_directory {
+            new = new.with(0x02, !h);
+        }
+        if let Some(f) = free_create {
+            new = new.with(0x04, f);
+        }
+        new
+    };
+    // A card hiding its settings shows them only after the PICC master key:
+    // they are read then, never assumed (issue #28).
+    let known = settings_or_hidden(&mut d)?.map(|(ks, _)| ks);
+    if let Some(ks) = known {
+        if apply(ks) == ks {
+            eprintln!("The card already has these settings.");
+            return Ok(());
+        }
+        if !ks.changeable() {
+            bail!("the card's settings are frozen and cannot be changed");
+        }
+    }
+    let keys = ask_current_key(&mut d)?;
+    auth_any(&mut d, keys)?;
+    let ks = match known {
+        Some(ks) => ks,
+        None => d.picc_key_settings()?.0,
+    };
+    let new = apply(ks);
     if new == ks {
         eprintln!("The card already has these settings.");
         return Ok(());
@@ -330,8 +390,6 @@ pub fn settings(port: &str, hide_directory: Option<bool>, free_create: Option<bo
     if !ks.changeable() {
         bail!("the card's settings are frozen and cannot be changed");
     }
-    let key = ask_current_key(&mut d)?;
-    auth(&mut d, &key)?;
     if !confirm(
         &format!(
             "Change the card settings from {:02X} to {:02X}?",
@@ -361,8 +419,8 @@ pub fn random_uid(port: &str) -> Result<()> {
     );
     eprintln!();
     eprintln!("Card {}", hex::encode_upper(&uid));
-    let key = ask_current_key(&mut d)?;
-    auth(&mut d, &key)?;
+    let keys = ask_current_key(&mut d)?;
+    auth_any(&mut d, keys)?;
     if !confirm(
         "Permanently switch this card to random UIDs?",
         "RANDOM-UID-FOREVER",
@@ -386,8 +444,8 @@ pub fn format(port: &str) -> Result<()> {
     );
     eprintln!();
     eprintln!("Card {}", hex::encode_upper(&uid));
-    let key = ask_current_key(&mut d)?;
-    auth(&mut d, &key)?;
+    let keys = ask_current_key(&mut d)?;
+    auth_any(&mut d, keys)?;
     if !confirm("Delete everything on this card?", "FORMAT")? {
         bail!("aborted, nothing changed");
     }

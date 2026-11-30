@@ -26,7 +26,7 @@ Kirigami.ScrollablePage {
     ]
 
     function addEntry() {
-        applicationWindow().pageStack.push(applicationWindow().addEntryPage);
+        applicationWindow().pushPage(applicationWindow().addEntryPage);
     }
 
     function iconFor(kind) {
@@ -209,6 +209,18 @@ Kirigami.ScrollablePage {
                     QQC2.ToolTip.visible: hovered
                     onClicked: renameEntryDialog.ask(item.modelData)
                 }
+                // Copy without showing; cleared from the clipboard after 15 s.
+                // Not for seeds and SSH keys (the agent is the way for those).
+                QQC2.ToolButton {
+                    visible: item.modelData.kind !== "bip39" && item.modelData.kind !== "ssh"
+                    icon.name: "edit-copy"
+                    text: qsTr("Copy to the clipboard (cleared after 15 s)")
+                    display: QQC2.AbstractButton.IconOnly
+                    enabled: !page.backend.busy
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    onClicked: page.backend.copySecret(item.modelData.id)
+                }
                 QQC2.ToolButton {
                     icon.name: "view-visible"
                     text: qsTr("Show")
@@ -250,7 +262,7 @@ Kirigami.ScrollablePage {
 
 
 
-    RevealDialog { id: revealDialog }
+    RevealDialog { id: revealDialog; backend: page.backend }
 
     Kirigami.PromptDialog {
         id: removeDialog

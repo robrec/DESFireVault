@@ -33,6 +33,35 @@ impl PiccKey {
             TdesKey::from_slice(&b).map(PiccKey::Tdes)
         }
     }
+
+    /// The keys `hex` can stand for. With the key type known that is one;
+    /// a card that hides its settings does not tell its type, so 32 hex
+    /// digits are then tried as AES first and as two-key Triple DES second.
+    pub fn candidates(hex: &str, known: Option<PiccKeyType>) -> Vec<PiccKey> {
+        match known {
+            Some(t) => PiccKey::from_hex(hex, t == PiccKeyType::Aes)
+                .into_iter()
+                .collect(),
+            None => [true, false]
+                .into_iter()
+                .filter_map(|aes| PiccKey::from_hex(hex, aes))
+                .collect(),
+        }
+    }
+}
+
+/// True for the card's answer to a command that needs the PICC master key,
+/// here listing applications or reading the settings while the directory
+/// is hidden. Without a session the card says PERMISSION_DENIED, within
+/// another session AUTHENTICATION_ERROR.
+pub fn needs_picc_key(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Status {
+            sw2: 0x9D | 0xAE,
+            ..
+        }
+    )
 }
 
 /// Type of the PICC master key as the card reports it.
@@ -164,6 +193,9 @@ pub struct CardReport {
     pub version: crate::CardVersion,
     pub free_memory: Option<u32>,
     pub key_settings: Option<(KeySettings, PiccKeyType)>,
+    /// The card hides its settings and applications (directory listing
+    /// switched off): only the PICC master key reads them.
+    pub hidden: bool,
     /// `None` if the directory is hidden (needs the PICC master key).
     pub applications: Option<Vec<Aid>>,
     pub originality: Originality,
@@ -173,12 +205,16 @@ impl<T: Transport> Desfire<T> {
     /// Collect a [`CardReport`] (read-only, no keys needed). `uid` is the UID
     /// from anticollision (signature check).
     pub fn card_report(&mut self, uid: &[u8]) -> Result<CardReport> {
-        self.clear_session();
+        // Selecting ends any session on the card too, so the commands
+        // below go plain.
+        self.select_application(Aid::PICC)?;
         let version = self.get_version()?;
         self.select_application(Aid::PICC)?;
         let free_memory = self.free_memory().ok();
         self.select_application(Aid::PICC)?;
-        let key_settings = self.picc_key_settings().ok();
+        let ks = self.picc_key_settings();
+        let hidden = ks.as_ref().is_err_and(needs_picc_key);
+        let key_settings = ks.ok();
         self.select_application(Aid::PICC)?;
         let applications = self.get_application_ids().ok();
         self.select_application(Aid::PICC)?;
@@ -191,9 +227,24 @@ impl<T: Transport> Desfire<T> {
             version,
             free_memory,
             key_settings,
+            hidden,
             applications,
             originality,
         })
+    }
+
+    /// [`card_report`](Self::card_report), plus the settings and the
+    /// applications read in a session with the PICC master key `hex` (for
+    /// a card that hides them). The session ends afterwards.
+    pub fn card_report_with_key(&mut self, uid: &[u8], hex: &str) -> Result<CardReport> {
+        let mut r = self.card_report(uid)?;
+        self.picc_authenticate_hex(hex)?;
+        let ks = self.picc_key_settings();
+        let apps = self.get_application_ids();
+        self.select_application(Aid::PICC)?;
+        r.key_settings = Some(ks?);
+        r.applications = Some(apps?);
+        Ok(r)
     }
 }
 
@@ -217,6 +268,38 @@ impl<T: Transport> Desfire<T> {
             }
             PiccKey::Aes(k) => self.authenticate(0, k),
         }
+    }
+
+    /// Authenticate with the PICC master key typed as hex. Its type comes
+    /// from the card; a card hiding its settings is tried with each type
+    /// the digits can stand for ([`PiccKey::candidates`]). Returns the key
+    /// the card accepted.
+    pub fn picc_authenticate_hex(&mut self, hex: &str) -> Result<PiccKey> {
+        self.select_application(Aid::PICC)?;
+        let known = self.picc_key_settings().ok().map(|(_, t)| t);
+        let keys = PiccKey::candidates(hex, known);
+        if keys.is_empty() {
+            return Err(Error::InvalidArgument(
+                "the PICC master key is not valid hex of the right length",
+            ));
+        }
+        self.picc_authenticate_any(keys)
+    }
+
+    /// Authenticate with the first of `keys` the card accepts. Returns that
+    /// key; if none fits, the card's answer to the first one.
+    pub fn picc_authenticate_any(&mut self, keys: Vec<PiccKey>) -> Result<PiccKey> {
+        let mut first = None;
+        for k in keys {
+            match self.picc_authenticate(&k) {
+                Ok(_) => return Ok(k),
+                Err(e @ (Error::Status { .. } | Error::Auth(_))) => {
+                    first.get_or_insert(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(first.unwrap_or(Error::InvalidArgument("no PICC master key given")))
     }
 
     /// PICC key settings and the type of the PICC master key. Works without
@@ -406,6 +489,11 @@ mod tests {
             d.picc_key_settings().unwrap(),
             (KeySettings::FACTORY, PiccKeyType::Tdes)
         );
+        assert!(
+            !d.card_report(&[0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+                .unwrap()
+                .hidden
+        );
 
         // Factory key (Triple DES via AuthenticateISO) -> AES.
         assert_eq!(d.picc_authenticate(&factory).unwrap(), SecureChannel::Ev1);
@@ -444,6 +532,27 @@ mod tests {
         );
         d.picc_authenticate(&aes).unwrap();
         assert!(d.get_application_ids().unwrap().is_empty());
+
+        // Hidden settings (issue #28): the report says so instead of
+        // showing defaults, the key type is found by trying, and the key
+        // reads settings and applications.
+        let uid = [0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let hex_key = "5A".repeat(16);
+        let r = d.card_report(&uid).unwrap();
+        assert!(r.hidden && r.key_settings.is_none() && r.applications.is_none());
+        assert!(matches!(
+            d.picc_authenticate_hex(&hex_key).unwrap(),
+            PiccKey::Aes(_)
+        ));
+        let r = d.card_report_with_key(&uid, &hex_key).unwrap();
+        assert_eq!(r.key_settings.unwrap(), (hidden, PiccKeyType::Aes));
+        assert!(r.applications.unwrap().is_empty());
+        assert!(matches!(
+            d.picc_authenticate_hex(&"00".repeat(16)),
+            Err(Error::Status { sw2: 0xAE, .. })
+        ));
+        assert!(d.picc_authenticate_hex("12").is_err(), "too short");
+        d.picc_authenticate(&aes).unwrap();
 
         // Real UID, random UID, format.
         assert_eq!(

@@ -82,8 +82,27 @@ pub enum CardState {
     Unfinished,
 }
 
-/// Read the public header (no authentication).
+/// How often [`probe`] reads again before it calls a vault unfinished.
+const UNFINISHED_CHECKS: usize = 3;
+
+/// Read the public header (no authentication). Retried after radio
+/// glitches; a header that cannot be read counts as an unfinished setup
+/// only when it stays so over several reads, so one bad moment does not
+/// turn a vault into "unfinished".
 pub fn probe<T: Transport>(d: &mut Desfire<T>) -> Result<CardState, Error> {
+    let mut state = retrying(d, probe_once)?;
+    for _ in 1..UNFINISHED_CHECKS {
+        if !matches!(state, CardState::Unfinished) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = d.reconnect();
+        state = retrying(d, probe_once)?;
+    }
+    Ok(state)
+}
+
+fn probe_once<T: Transport>(d: &mut Desfire<T>) -> Result<CardState, Error> {
     if !app_exists(d)? {
         d.select_application(Aid::PICC)?;
         return Ok(CardState::Empty {
@@ -97,6 +116,31 @@ pub fn probe<T: Transport>(d: &mut Desfire<T>) -> Result<CardState, Error> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// The ID of the vault on the card (public, no key needed), `None` if the
+/// card holds no vault. Recognises a card whose UID is random: it shows a
+/// new UID at every contact, its vault ID stays.
+pub fn vault_id<T: Transport>(d: &mut Desfire<T>) -> Result<Option<[u8; 16]>, Error> {
+    retrying(d, |d| {
+        if !app_exists(d)? {
+            return Ok(None);
+        }
+        // magic(4) | len(2) | version(1) | vault_id(16) in both versions.
+        let p = match d.read_data(HEADER_FILE, 0, (PREFIX_LEN + 17) as u32, CommMode::Plain) {
+            Ok(p) => p,
+            Err(DfError::Status { sw2: 0xF0, .. }) => return Ok(None),
+            Err(e) => return Err(df(e)),
+        };
+        if Header::encoded_len(&p).is_none() || p.len() < PREFIX_LEN + 17 {
+            return Ok(None);
+        }
+        Ok(Some(
+            p[PREFIX_LEN + 1..PREFIX_LEN + 17]
+                .try_into()
+                .expect("16 bytes"),
+        ))
+    })
 }
 
 fn read_header<T: Transport>(d: &mut Desfire<T>) -> Result<Header, Error> {
@@ -492,6 +536,16 @@ impl Vault {
                 "confirm with two different unlock methods".into(),
             ));
         }
+        if self
+            .header
+            .slots
+            .iter()
+            .any(|s| matches!(s.kind, SlotKind::Unknown { .. }))
+        {
+            return Err(Error::Invalid(
+                "this vault has an unlock method from a newer DESFireVault; update it to switch two-factor".into(),
+            ));
+        }
         if threshold == 2 && self.header.slots.len() < 2 {
             return Err(Error::Invalid(
                 "two-factor needs at least two unlock methods".into(),
@@ -654,18 +708,20 @@ impl From<DfError> for Error {
     }
 }
 
-/// How often a card operation is attempted before giving up.
-const ATTEMPTS: usize = 4;
+/// How often a card operation is attempted before giving up (with pauses
+/// of 0.2, 0.4, 0.6, 0.8 s in between).
+const ATTEMPTS: usize = 5;
 
-/// Errors after which a reconnect and retry make sense: the card left the
-/// field or lost its session (it then answers AUTHENTICATION_ERROR or
-/// INTEGRITY_ERROR to secured commands).
+/// Errors after which a reconnect and retry make sense: a radio glitch
+/// (see [`desfire::Error::is_glitch`], e.g. ILLEGAL_COMMAND_CODE), or the
+/// card lost its session (it then answers AUTHENTICATION_ERROR or
+/// INTEGRITY_ERROR to secured commands - the vault's own keys are right,
+/// so these are not wrong keys).
 fn is_transient(e: &Error) -> bool {
     match e {
-        Error::Card(DfError::Transport(_))
-        | Error::Card(DfError::BadMac)
-        | Error::Card(DfError::Malformed(_)) => true,
-        Error::Card(DfError::Status { sw2, .. }) => matches!(sw2, 0xAE | 0x1E | 0xCA),
+        Error::Card(DfError::BadMac) => true,
+        Error::Card(e) if e.is_glitch() => true,
+        Error::Card(DfError::Status { sw2, .. }) => matches!(sw2, 0xAE | 0x1E),
         _ => false,
     }
 }
@@ -678,7 +734,7 @@ fn retrying<T: Transport, R>(
     let mut last = None;
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(150 * attempt as u64));
+            std::thread::sleep(std::time::Duration::from_millis(200 * attempt as u64));
             if d.reconnect().is_err() {
                 last.get_or_insert(Error::CardGone);
                 continue;
@@ -735,7 +791,7 @@ pub fn create_with_threshold<T: Transport>(
             "two-factor needs at least two unlock methods".into(),
         ));
     }
-    let free = match retrying(d, probe)? {
+    let free = match probe(d)? {
         CardState::Empty { free } => free,
         CardState::Vault(_) => return Err(Error::Invalid("the card already holds a vault".into())),
         CardState::Unfinished => return Err(Error::Unfinished),
@@ -864,7 +920,7 @@ impl Vault {
             d.select_application(Aid::PICC)?;
             let apps = match d.get_application_ids() {
                 Ok(a) => a,
-                Err(DfError::Status { sw2: 0xAE, .. }) => return Ok(CloneTarget::Hidden),
+                Err(e) if desfire::picc::needs_picc_key(&e) => return Ok(CloneTarget::Hidden),
                 Err(e) => return Err(df(e)),
             };
             if !apps.is_empty() {

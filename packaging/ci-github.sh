@@ -48,11 +48,30 @@ gh() {
 mkdir "$work/assets"
 curl -fsS -H "Authorization: token ${TOKEN}" "${API}/releases/tags/${TAG}" > "$work/release.json" \
     || { echo "no Gitea release for ${TAG} - copy only released tags" >&2; exit 1; }
-jq -r '.assets[] | "\(.name)\t\(.browser_download_url)"' "$work/release.json" |
+# Not the repository file: it names the project's own (internal) server.
+jq -r '.assets[] | select(.name | endswith(".repo") | not) | "\(.name)\t\(.browser_download_url)"' "$work/release.json" |
 while IFS=$'\t' read -r name link; do
     curl -fsSL -H "Authorization: token ${TOKEN}" -o "$work/assets/$name" "$link"
 done
 compgen -G "$work/assets/*.rpm" >/dev/null || { echo "the Gitea release has no RPMs" >&2; exit 1; }
+# Nothing that goes to GitHub may carry the address of our own (internal)
+# git server: not the files of the tag, not the release files, not the
+# RPM's URL tag (the About page is checked with the files).
+host=$(printf '%s' "$API" | sed -E 's#^https?://([^/]+).*#\1#')
+if git grep -I -l -F "$host" "refs/tags/${TAG}" -- 2>/dev/null; then
+    echo "files of ${TAG} name ${host} - not copied to GitHub" >&2
+    exit 1
+fi
+if grep -l -F "$host" "$work/assets/"*.cdx.json "$work/assets/SHA256SUMS" 2>/dev/null; then
+    echo "a release file names ${host} - not copied to GitHub" >&2
+    exit 1
+fi
+for r in "$work/assets/"*.rpm; do
+    if rpm -qp --qf '%{URL}\n' "$r" 2>/dev/null | grep -q -F "$host"; then
+        echo "$(basename "$r") names ${host} - not copied to GitHub" >&2
+        exit 1
+    fi
+done
 (cd "$work/assets" && sha256sum -c --quiet SHA256SUMS)
 # The token works for this repository (else stop before pushing).
 if [ -n "${GH_PUSH_TOKEN:-}" ]; then
@@ -108,8 +127,8 @@ git push "$url" "${commit}:refs/heads/main" "${commit}:refs/tags/${TAG}"
 release_body() {
     local fpr
     fpr=$(gpg --with-colons --show-keys "$work/assets/RPM-GPG-KEY-desfirevault" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    printf 'DESFireVault %s.\n\n## Changes\n%s\n\n## Packages\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
-        "$version" "$(cat "$work/changes")" "$fpr"
+    printf 'DESFireVault %s.\n\n## Changes\n%s\n\n## Packages\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`). `desfirevault-%s.cdx.json`: software bill of materials (CycloneDX 1.5).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
+        "$version" "$(cat "$work/changes")" "$fpr" "$version"
 }
 if [ -z "${GH_PUSH_TOKEN:-}" ]; then
     echo "GitHub release skipped (no GH_PUSH_TOKEN); run \"GitHub copy\" with ${TAG} again once it is set"
