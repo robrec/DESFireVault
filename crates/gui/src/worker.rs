@@ -100,14 +100,6 @@ pub enum Cmd {
         pin: Option<Zeroizing<String>>,
         name: String,
     },
-    /// Register the plugged-in key in advance (issue #30); no vault needed.
-    RegisterInAdvance {
-        name: String,
-        pin_on_unlock: bool,
-        pin: Option<Zeroizing<String>>,
-    },
-    /// Add the key registered in advance under this name - without it.
-    AddRegistered(String),
     /// Name an unlock method (shown in the vault settings).
     RenameSlot(usize, String),
     /// Find out which slot the plugged-in security key belongs to.
@@ -153,6 +145,9 @@ pub enum Cmd {
     },
     /// Read everything about the card (Info page).
     CardInfo,
+    /// Use the Proxmark3 at this port from now on (issue #26). An open
+    /// vault is locked first, as with another card.
+    SetPort(String),
     /// Unlock the card settings with the PICC master key (hex): checked
     /// with the card, then kept for this card until it changes or goes
     /// away, or `PiccLock`. Answers with the card information (also what a
@@ -369,7 +364,7 @@ fn is_random_uid(uid: &[u8]) -> bool {
     uid.len() == 4 && uid[0] == 0x08
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -1271,6 +1266,7 @@ impl Worker {
                     | Cmd::AgentStop
                     | Cmd::CardInfo
                     | Cmd::PiccLock
+                    | Cmd::SetPort(_)
             )
         {
             self.finished(
@@ -1286,6 +1282,18 @@ impl Worker {
         };
         match cmd {
             Cmd::Lock => self.lock("Vault locked."),
+            Cmd::SetPort(port) => {
+                if port != self.port {
+                    // Nothing may be read from or written to a card on
+                    // another reader with this vault open.
+                    self.lock("Reader changed - vault locked.");
+                    self.port = port;
+                    self.pm3 = None;
+                    self.card_id.clear();
+                    self.picc_unlocked = None;
+                    self.misses = 0;
+                }
+            }
             Cmd::ConfirmOffline => {
                 let r = self.confirm_offline();
                 // A failure is shown in the dialog, not in the banner.
@@ -1605,41 +1613,6 @@ impl Worker {
                                 Ok("Security key added and verified on the card.".into())
                             })
                         }),
-                };
-                self.finished("slots", r);
-            }
-            Cmd::RegisterInAdvance {
-                name,
-                pin_on_unlock,
-                pin,
-            } => {
-                let r = self.register_in_advance(
-                    &name,
-                    pin_on_unlock,
-                    pin.as_deref().map(|p| p.as_str()),
-                );
-                self.finished("registerKey", r);
-            }
-            Cmd::AddRegistered(name) => {
-                let r = match vault::fido::list_registered()
-                    .into_iter()
-                    .find(|k| k.name == name)
-                {
-                    None => Err("This registered key is gone (its file was removed).".into()),
-                    Some(key) => key.slot().map_err(|e| e.to_string()).and_then(|(kind, kek)| {
-                        self.with_vault(|v, d| {
-                            v.change_slots(d, |v| {
-                                v.add_slot(kind.clone(), &vault::Factor::Kek(&kek))?;
-                                let i = v.header().slots.len() - 1;
-                                v.set_slot_name(i, &key.name)
-                            })
-                            .map_err(|e| e.to_string())?;
-                            Ok(format!(
-                                "\u{201c}{}\u{201d} added without the key. Try it at the vault once when you have it at hand.",
-                                key.name
-                            ))
-                        })
-                    }),
                 };
                 self.finished("slots", r);
             }
@@ -2039,34 +2012,6 @@ impl Worker {
         })
     }
 
-    /// Register the plugged-in key in advance and save it (public data).
-    /// Answers "pinRequired" if the key needs its PIN and none was given.
-    fn register_in_advance(
-        &self,
-        name: &str,
-        pin_on_unlock: bool,
-        pin: Option<&str>,
-    ) -> Result<String, String> {
-        if name.trim().is_empty() {
-            return Err("Give the key a name.".into());
-        }
-        let mut c = self.usb_key()?;
-        let need_pin = pin_on_unlock || c.info().make_credential_needs_pin();
-        let token = if need_pin {
-            let pin = pin.ok_or("pinRequired")?;
-            Some(c.pin_token(pin).map_err(|e| e.to_string())?)
-        } else {
-            None
-        };
-        let key = vault::fido::register(&mut c, token.as_ref(), name, pin_on_unlock)
-            .map_err(|e| e.to_string())?;
-        vault::fido::save_registered(&key).map_err(|e| e.to_string())?;
-        Ok(format!(
-            "\u{201c}{}\u{201d} is registered and checked. You can now add it to vaults without it.",
-            key.name
-        ))
-    }
-
     /// Register the plugged-in security key for a new slot. Answers
     /// "pinRequired" if the key needs its PIN and none was given.
     fn register_key(
@@ -2215,7 +2160,7 @@ fn methods(h: &vault::Header) -> String {
             SlotKind::Fido2 {
                 password: Some(_), ..
             } => "fido2+password",
-            SlotKind::Fido2 { .. } | SlotKind::Fido2Registered { .. } => "fido2",
+            SlotKind::Fido2 { .. } => "fido2",
             SlotKind::Unknown { .. } => continue,
         };
         if !m.contains(&n) {
@@ -2268,19 +2213,12 @@ fn slots_json(h: &vault::Header, vault: Option<&Vault>) -> String {
                         d.join(", "),
                     )
                 }
-                SlotKind::Fido2Registered { pin_required, .. } => {
-                    n_key += 1;
-                    (
-                        "fido2",
-                        format!("Security key {n_key}"),
-                        if *pin_required {
-                            "registered in advance; touch + PIN on every unlock"
-                        } else {
-                            "registered in advance; touch to unlock"
-                        }
+                SlotKind::Unknown { .. } if s.kind.is_retired() => (
+                    "unknown",
+                    "Security key registered in advance".to_string(),
+                    "no longer supported - remove it; add the key again when you have it at hand"
                         .to_string(),
-                    )
-                }
+                ),
                 SlotKind::Unknown { .. } => (
                     "unknown",
                     "Unknown unlock method".to_string(),
@@ -2292,7 +2230,13 @@ fn slots_json(h: &vault::Header, vault: Option<&Vault>) -> String {
                 Some(n) => n.to_string(),
                 None => title,
             };
-            let pin = s.kind.fido2().is_some_and(|f| f.2);
+            let pin = matches!(
+                s.kind,
+                SlotKind::Fido2 {
+                    pin_required: true,
+                    ..
+                }
+            );
             format!(
                 "{{\"index\":{i},\"kind\":{},\"title\":{},\"detail\":{},\"named\":{},\"pin\":{pin}}}",
                 json_str(kind),

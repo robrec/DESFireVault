@@ -7,7 +7,6 @@ pub mod fido;
 pub mod header;
 pub mod kdf;
 pub mod recovery;
-pub mod registered;
 pub mod secmem;
 pub mod share;
 

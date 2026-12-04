@@ -536,6 +536,11 @@ impl Vault {
                 "confirm with two different unlock methods".into(),
             ));
         }
+        if self.header.slots.iter().any(|s| s.kind.is_retired()) {
+            return Err(Error::Invalid(
+                "this vault has a security key registered in advance, which is no longer supported; remove that unlock method to switch two-factor".into(),
+            ));
+        }
         if self
             .header
             .slots
@@ -1286,4 +1291,104 @@ fn vault_from_sealed(
         store,
         handles,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::header::KIND_RETIRED_REGISTERED;
+    use crate::kdf::Argon2Params;
+    use desfire::mock::MockCard;
+
+    fn pw(salt: u8) -> SlotKind {
+        SlotKind::Password {
+            salt: [salt; 16],
+            params: Argon2Params::MINIMUM,
+        }
+    }
+
+    /// A slot of the retired kind 4 as 1.2.5 to 1.2.11 wrote it:
+    /// credential ID, salt, flags, two compressed P-256 points, then nonce
+    /// and wrapped key. Taken out of a header so the test needs no access
+    /// to the slot's private fields.
+    fn retired_slot() -> crate::header::Slot {
+        let mut raw = Header::new().encode();
+        let mut p = vec![16u8];
+        p.extend_from_slice(&[0x11; 16]); // credential ID
+        p.extend_from_slice(&[0x22; 32]); // hmac salt
+        p.push(0); // no PIN
+        p.extend_from_slice(&[0x02; 33]); // registered public key
+        p.extend_from_slice(&[0x03; 33]); // ephemeral public key
+        p.extend_from_slice(&[0xAB; 24 + 48]); // nonce, wrapped DEK
+        raw.push(KIND_RETIRED_REGISTERED);
+        raw.extend_from_slice(&(p.len() as u16).to_le_bytes());
+        raw.extend_from_slice(&p);
+        raw[PREFIX_LEN + 1 + 16] += 1; // one slot more
+        let len = (raw.len() - PREFIX_LEN) as u16;
+        raw[4..6].copy_from_slice(&len.to_le_bytes());
+        Header::decode(&raw).unwrap().slots.remove(0)
+    }
+
+    #[test]
+    fn retired_registered_slot_is_kept_until_removed() {
+        // A vault from 1.2.5 to 1.2.11 with a key registered in advance
+        // (#30, retired in #35): it opens with its other methods, shows the
+        // slot as retired, refuses to switch two-factor until it is removed.
+        let mut card = MockCard::new(8192);
+        let layout = Some(Layout {
+            header: 768,
+            body: 512,
+        });
+        let mut v = create(
+            &mut Desfire::new(&mut card),
+            &[
+                (pw(1), Factor::Password(b"pw")),
+                (pw(2), Factor::Password(b"other")),
+            ],
+            layout,
+        )
+        .unwrap();
+        v.header.slots.push(retired_slot());
+        v.save(&mut Desfire::new(&mut card)).unwrap();
+        drop(v);
+
+        let header = |card: &mut MockCard| match probe(&mut Desfire::new(card)).unwrap() {
+            CardState::Vault(h) => h,
+            _ => panic!("no vault"),
+        };
+        let h = header(&mut card);
+        assert_eq!(h.slots.len(), 3);
+        assert!(h.slots[2].kind.is_retired());
+        assert_eq!(
+            h.slots[2].kind.label(),
+            "security key registered in advance (no longer supported)"
+        );
+
+        let mut v = unlock(
+            &mut Desfire::new(&mut card),
+            h.clone(),
+            &Factor::Password(b"pw"),
+        )
+        .unwrap();
+        let a = h.find_slot(&Factor::Password(b"pw")).unwrap();
+        let b = h.find_slot(&Factor::Password(b"other")).unwrap();
+        let Err(Error::Invalid(msg)) = v.set_threshold(2, &[a, b]) else {
+            panic!("two-factor must be refused with a retired slot");
+        };
+        assert!(msg.contains("no longer supported"), "{msg}");
+
+        // Removing it is the way out; afterwards two-factor works.
+        v.change_slots(&mut Desfire::new(&mut card), |v| v.remove_slot(2))
+            .unwrap();
+        let h = header(&mut card);
+        assert_eq!(h.slots.len(), 2);
+        assert!(h.slots.iter().all(|s| !s.kind.is_retired()));
+        let a = h.find_slot(&Factor::Password(b"pw")).unwrap();
+        let b = h.find_slot(&Factor::Password(b"other")).unwrap();
+        v.change_slots(&mut Desfire::new(&mut card), |v| {
+            v.set_threshold(2, &[a, b])
+        })
+        .unwrap();
+        assert_eq!(header(&mut card).threshold, 2);
+    }
 }

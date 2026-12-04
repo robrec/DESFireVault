@@ -6,6 +6,97 @@ text and stops if it is missing. Changes that are not released yet go under
 `## Unreleased`. Numbers like (#12) are issues of the working repository,
 not of the public GitHub repository.
 
+## 1.3.0 – 2026-12-05
+
+### Added
+- Several Proxmark3 readers (#26): menu → "Reader" lists the Proxmark3
+  connected now, named by the USB socket they are plugged into
+  (`/dev/serial/by-path`; `ttyACM0`/`ttyACM1` depend on the plugging
+  order, and two Proxmark3 share one `by-id` name). The choice applies at
+  once and is saved (`~/.config/desfirevault/settings`). Which reader a
+  window uses: the port on the command line, else the saved one, else the
+  only Proxmark3 connected, else `/dev/ttyACM0`. Changing the reader with
+  the vault open locks it first.
+- One window per reader: with more than one reader connected, the window
+  title, the menu and the tray tooltip name the reader; "Start at login"
+  in a window started with a port creates an entry of its own that starts
+  it with that reader again.
+- Flipper One (preview, not released): a native app for the built-in
+  display in `flipper/` – reader and card detection (also random UIDs),
+  unlocking with the password on the device's keyboard, the entry list,
+  "network off", automatic locking. See README, "Flipper One (preview)".
+
+### Documentation
+- README rewritten: highlights, screenshots, how much fits on a card,
+  why it is hard to break (attacker table, guessing times), the Flipper
+  One preview.
+
+## 1.2.12 – 2026-12-03
+
+### Security
+- **Removed: security keys registered in advance** (added in 1.2.5, #30).
+  Such a slot was made without the key through a P-256 key agreement whose
+  public values are stored in the card's header, which anyone can read
+  without a key (and in every backup file). A future quantum computer could
+  compute the vault key from a copy of that header, without the security
+  key. Every remaining unlock method needs the factor itself (password,
+  recovery key, security key) to open its slot. (#35)
+- A vault that has such a slot still opens with its other methods. The
+  slot is listed as "security key registered in advance (no longer
+  supported)", opens nothing, and blocks switching two-factor until it is
+  removed. Remove it in the app's vault settings and add the key again as
+  a normal security key when you have it at hand.
+  The vault key itself stays the same: a copy of the header made while
+  that slot existed still contains it.
+- Gone: the commands `register-key`, `registered-keys` and
+  `add-fido2 --registered`, and the section in the vault settings. Files
+  saved by `register-key` (`~/.config/desfirevault/keys/`, public data only)
+  are no longer read and can be deleted.
+
+## 1.2.11 – 2026-12-03
+
+### Fixed
+- AlmaLinux / RHEL 10: `dnf install desfirevault` picked the Fedora package
+  and failed ("nothing provides libQt6Qml.so.6(Qt_6.11_PRIVATE_API)") when
+  the Fedora repository had also been added on that machine, because
+  `.fc45` sorts as newer than `.el10`. The EL10 repository file now has
+  `priority=10`, so dnf takes the EL10 package. The release text says how
+  to refresh the repository file and how to switch the Fedora one off. (#33)
+- Kali Linux, Debian 13, Ubuntu: the apt instructions in the release text
+  had a placeholder `SUITE` in the repository line, so pasting them as they
+  were failed with "404 Not Found" / "does not have a Release file". The
+  line now fills in the system's code name from `/etc/os-release` itself;
+  checked on all four systems. (#34)
+
+## 1.2.10 – 2026-12-03
+
+### New
+- Debian packages for **Kali Linux, Debian 13, Ubuntu 26.04 LTS and
+  Ubuntu 26.10** (x86_64 / arm64), each built on its system, in every
+  release and in the package registry (one suite per system):
+  `desfirevault` is the command line program alone – no Qt, no desktop,
+  it needs little more than the C library – and `desfirevault-gui` the
+  KDE app on top. (#31)
+
+### Documentation
+- README "Installation": which package for which system, checking the
+  download, and the commands for Fedora, AlmaLinux / RHEL 10 and the
+  Debian family. (#31)
+
+## 1.2.9 – 2026-12-03
+
+### New
+- Packages for **AlmaLinux / RHEL 10** (`.el10`, built on EL10 with its Qt
+  6.10 and KDE from EPEL), next to the Fedora packages, in every release
+  and in a repository of their own (`desfirevault-el10.repo`). The Fedora
+  RPM could not be installed there: the app's QML is compiled against the
+  exact Qt of the system ("nothing provides
+  libQt6Qml.so.6(Qt_6.11_PRIVATE_API)"). (#32)
+
+### Documentation
+- Installation for Fedora and AlmaLinux / RHEL 10, with the dnf4
+  (`--add-repo`) and dnf5 (`addrepo`) way to add the repository. (#32)
+
 ## 1.2.8 – 2026-11-30
 
 ### Documentation

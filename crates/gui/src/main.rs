@@ -8,6 +8,7 @@ mod autostart;
 mod backend;
 mod i18n;
 mod observer_log;
+mod readers;
 mod worker;
 
 fn main() {

@@ -72,6 +72,10 @@ pub mod qobject {
         #[qproperty(QString, agent_error)]
         /// Starts at login in the tray; closing the window then hides it.
         #[qproperty(bool, autostart)]
+        /// The reader this window uses, for people ("USB 0:2 (ttyACM1)"),
+        /// and how many Proxmark3 are connected (issue #26).
+        #[qproperty(QString, reader_label)]
+        #[qproperty(i32, reader_count)]
         /// Cloning the vault: "", "waitTarget", "done"; JSON of the card on
         /// the reader as target and of the original (see worker::View).
         #[qproperty(QString, clone_step)]
@@ -91,6 +95,18 @@ pub mod qobject {
         /// Proxmark3 port from the command line, else /dev/ttyACM0.
         #[qinvokable]
         fn port_argument(self: &Backend) -> QString;
+        /// The Proxmark3 connected now: JSON array of {path, device,
+        /// socket, current}.
+        #[qinvokable]
+        fn readers_json(self: &Backend) -> QString;
+        /// Use the reader at `path` from now on and save it for the next
+        /// start; empty or the problem.
+        #[qinvokable]
+        fn choose_reader(self: Pin<&mut Backend>, path: &QString) -> QString;
+        /// Look again which readers are connected (`reader_label`,
+        /// `reader_count`).
+        #[qinvokable]
+        fn refresh_readers(self: Pin<&mut Backend>);
 
         /// Start the card worker for the Proxmark3 at `port` (e.g. /dev/ttyACM0).
         #[qinvokable]
@@ -183,21 +199,6 @@ pub mod qobject {
         /// Register the plugged-in security key. Empty `pin` means "not given".
         #[qinvokable]
         fn add_fido2(self: Pin<&mut Backend>, pin_on_unlock: bool, pin: &QString, name: &QString);
-        /// Register the plugged-in key in advance (issue #30); answered by
-        /// `finished("registerKey", ...)` ("pinRequired": PIN needed).
-        #[qinvokable]
-        fn register_in_advance(
-            self: Pin<&mut Backend>,
-            name: &QString,
-            pin_on_unlock: bool,
-            pin: &QString,
-        );
-        /// Add the key registered in advance under `name` to the open vault.
-        #[qinvokable]
-        fn add_registered(self: Pin<&mut Backend>, name: &QString);
-        /// Keys registered in advance: JSON array of {name, pin}.
-        #[qinvokable]
-        fn registered_keys_json(self: &Backend) -> QString;
         /// Name unlock method `index` (empty removes the name).
         #[qinvokable]
         fn rename_slot(self: Pin<&mut Backend>, index: i32, name: &QString);
@@ -373,11 +374,15 @@ pub struct BackendRust {
     agent_waiting: i32,
     agent_error: QString,
     autostart: bool,
+    reader_label: QString,
+    reader_count: i32,
     clone_step: QString,
     clone_target_json: QString,
     clone_source_json: QString,
     tx: Option<Sender<Cmd>>,
     pending_recovery: Option<RecoveryKey>,
+    /// The port the worker uses.
+    port: String,
 }
 
 impl Default for BackendRust {
@@ -415,11 +420,14 @@ impl Default for BackendRust {
             agent_waiting: 0,
             agent_error: QString::default(),
             autostart: crate::autostart::enabled(),
+            reader_label: QString::default(),
+            reader_count: 0,
             clone_step: QString::default(),
             clone_target_json: QString::default(),
             clone_source_json: QString::default(),
             tx: None,
             pending_recovery: None,
+            port: String::new(),
         }
     }
 }
@@ -574,6 +582,8 @@ impl qobject::Backend {
         });
         let tx = worker::spawn(String::from(port), out);
         self.as_mut().rust_mut().tx = Some(tx);
+        self.as_mut().rust_mut().port = String::from(port);
+        self.as_mut().refresh_readers();
 
         // Look every 2 s for screen sharing, recorders and keystroke readers,
         // and log when each appears and goes away.
@@ -834,37 +844,6 @@ impl qobject::Backend {
         });
     }
 
-    pub fn register_in_advance(
-        self: Pin<&mut Self>,
-        name: &QString,
-        pin_on_unlock: bool,
-        pin: &QString,
-    ) {
-        self.send(Cmd::RegisterInAdvance {
-            name: String::from(name),
-            pin_on_unlock,
-            pin: opt_secret(pin),
-        });
-    }
-
-    pub fn add_registered(self: Pin<&mut Self>, name: &QString) {
-        self.send(Cmd::AddRegistered(String::from(name)));
-    }
-
-    pub fn registered_keys_json(&self) -> QString {
-        let items: Vec<String> = vault::fido::list_registered()
-            .iter()
-            .map(|k| {
-                format!(
-                    "{{\"name\":\"{}\",\"pin\":{}}}",
-                    k.name.replace('\\', "\\\\").replace('"', "\\\""),
-                    k.pin_required
-                )
-            })
-            .collect();
-        QString::from(format!("[{}]", items.join(",")).as_str())
-    }
-
     pub fn rename_slot(self: Pin<&mut Self>, index: i32, name: &QString) {
         if let Ok(i) = usize::try_from(index) {
             self.send(Cmd::RenameSlot(i, String::from(name)));
@@ -902,7 +881,54 @@ impl qobject::Backend {
     }
 
     pub fn port_argument(&self) -> QString {
-        QString::from(crate::autostart::port().as_str())
+        let port = crate::readers::choose(
+            crate::autostart::cmdline_port(),
+            crate::readers::saved(),
+            &crate::readers::list(),
+        );
+        QString::from(port.as_str())
+    }
+
+    pub fn readers_json(&self) -> QString {
+        let current = &self.rust().port;
+        let items: Vec<String> = crate::readers::list()
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"path\":{},\"device\":{},\"socket\":{},\"current\":{}}}",
+                    worker::json_str(&r.path),
+                    worker::json_str(&r.device),
+                    worker::json_str(&r.socket),
+                    &r.path == current || &r.device == current
+                )
+            })
+            .collect();
+        QString::from(format!("[{}]", items.join(",")).as_str())
+    }
+
+    pub fn choose_reader(mut self: Pin<&mut Self>, path: &QString) -> QString {
+        let port = String::from(path);
+        if port.is_empty() {
+            return QString::default();
+        }
+        let saved = crate::readers::save(&port);
+        self.send(Cmd::SetPort(port.clone()));
+        self.as_mut().rust_mut().port = port;
+        self.as_mut().refresh_readers();
+        match saved {
+            Ok(()) => QString::default(),
+            Err(e) => {
+                QString::from(crate::i18n::tr(&format!("Could not save the reader: {e}")).as_str())
+            }
+        }
+    }
+
+    pub fn refresh_readers(mut self: Pin<&mut Self>) {
+        let found = crate::readers::list();
+        let label = crate::readers::label(&self.rust().port, &found);
+        self.as_mut().set_reader_count(found.len() as i32);
+        self.as_mut()
+            .set_reader_label(QString::from(label.as_str()));
     }
 
     pub fn confirm_offline(self: Pin<&mut Self>) {

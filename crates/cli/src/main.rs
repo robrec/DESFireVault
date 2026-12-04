@@ -86,25 +86,9 @@ enum Cmd {
         /// A name for the key, e.g. "YubiKey blue" (stored encrypted).
         #[arg(long)]
         name: Option<String>,
-        /// Add a key registered in advance (see register-key) by its name -
-        /// the key itself does not need to be here.
-        #[arg(long, value_name = "NAME")]
-        registered: Option<String>,
         #[arg(long)]
         recovery: bool,
     },
-    /// Register a security key in advance (e.g. a backup key that is kept
-    /// elsewhere), so it can be added to vaults later without it. Only
-    /// public data is saved (~/.config/desfirevault/keys).
-    RegisterKey {
-        /// A name for it, e.g. "YubiKey in the deposit box".
-        name: String,
-        /// Ask for this key's PIN on every unlock (fixed at registration).
-        #[arg(long)]
-        pin: bool,
-    },
-    /// List the security keys registered in advance.
-    RegisteredKeys,
     /// List the entries in the vault.
     List {
         /// Unlock with the recovery key instead of the password.
@@ -298,22 +282,8 @@ fn main() -> Result<()> {
         Cmd::AddFido2 {
             pin,
             name,
-            registered: Some(reg),
-            recovery,
-        } => {
-            if pin {
-                anyhow::bail!("--pin is fixed when the key is registered (register-key --pin)");
-            }
-            vaultcmd::add_registered(p, &reg, name.as_deref(), recovery)
-        }
-        Cmd::AddFido2 {
-            pin,
-            name,
-            registered: None,
             recovery,
         } => vaultcmd::add_fido2(p, pin, name.as_deref(), recovery),
-        Cmd::RegisterKey { name, pin } => vaultcmd::register_key(&name, pin),
-        Cmd::RegisteredKeys => vaultcmd::registered_keys(),
         Cmd::List { recovery } => vaultcmd::list(p, recovery),
         Cmd::Show { id, recovery } => vaultcmd::show(p, id, recovery),
         Cmd::Add {

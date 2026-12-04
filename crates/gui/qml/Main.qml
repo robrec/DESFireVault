@@ -9,7 +9,9 @@ import org.desfirevault
 
 Kirigami.ApplicationWindow {
     id: root
-    title: "DESFireVault"
+    // With several readers connected, the title says which one this window
+    // uses (issue #26: one window per reader).
+    title: vaultBackend.readerCount > 1 ? "DESFireVault – " + vaultBackend.readerLabel : "DESFireVault"
     width: Kirigami.Units.gridUnit * 26
     height: Kirigami.Units.gridUnit * 34
     minimumWidth: Kirigami.Units.gridUnit * 18
@@ -40,6 +42,13 @@ Kirigami.ApplicationWindow {
         onAgentActiveChanged: root.showForState()
         // The vault wants the network down before it opens.
         onOfflineStepChanged: offlineStep !== "" ? offlineDialog.open() : offlineDialog.close()
+    }
+    // Readers plugged in or out: title and tray tooltip stay right.
+    Timer {
+        interval: 5000
+        repeat: true
+        running: true
+        onTriggered: vaultBackend.refreshReaders()
     }
 
     // Results of card operations and hints from the worker.
@@ -267,6 +276,7 @@ Kirigami.ApplicationWindow {
     Component { id: agentPage; AgentPage { backend: vaultBackend } }
     Component { id: aboutPage; AboutPage { backend: vaultBackend } }
     Component { id: observerLogPage; ObserverLogPage { backend: vaultBackend } }
+    Component { id: readerPage; ReaderPage { backend: vaultBackend } }
 
     readonly property bool cardPresent: ["empty", "locked", "unlocked", "unfinished"].indexOf(vaultBackend.state) >= 0 && vaultBackend.cardPresent
 
@@ -299,6 +309,11 @@ Kirigami.ApplicationWindow {
                 icon.name: "lock"
                 enabled: vaultBackend.state === "unlocked"
                 onTriggered: vaultBackend.lock()
+            },
+            Kirigami.Action {
+                text: vaultBackend.readerCount > 1 ? qsTr("Reader: %1").arg(vaultBackend.readerLabel) : qsTr("Reader")
+                icon.name: "drive-removable-media-usb"
+                onTriggered: root.pushPage(readerPage)
             },
             Kirigami.Action {
                 text: vaultBackend.observerUnseen > 0 ? qsTr("Onlooker log (%1 new)").arg(vaultBackend.observerUnseen) : qsTr("Onlooker log")
@@ -586,7 +601,9 @@ Kirigami.ApplicationWindow {
         id: tray
         visible: true
         icon.source: Qt.resolvedUrl("../icons/" + root.trayIcon + ".svg")
-        tooltip: "DESFireVault\n" + root.trayStatus
+        tooltip: "DESFireVault\n"
+            + (vaultBackend.readerCount > 1 ? qsTr("Reader: %1").arg(vaultBackend.readerLabel) + "\n" : "")
+            + root.trayStatus
         onActivated: root.showWindow()
         onMessageClicked: root.showWindow()
         menu: Platform.Menu {

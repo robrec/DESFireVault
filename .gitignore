@@ -1,5 +1,6 @@
 # Rust
 /target/
+/flipper/target/
 
 # Local proxmark3 checkout (reference / cross-checks), not part of this repo
 /proxmark3/

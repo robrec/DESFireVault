@@ -100,6 +100,18 @@ install -Dm0644 packaging/70-desfirevault-proxmark3.rules %{buildroot}%{_udevrul
 %{_udevrulesdir}/70-desfirevault-proxmark3.rules
 
 %changelog
+* Sat Dec 05 2026 bartzi - 1.3.0-1
+- Several Proxmark3 readers, chosen by USB socket and remembered (#26)
+- README rewritten; Flipper One app as a preview (not packaged)
+* Thu Dec 03 2026 bartzi - 1.2.12-1
+- Removed security keys registered in advance (#35)
+* Thu Dec 03 2026 bartzi - 1.2.11-1
+- EL10 repository takes precedence over the Fedora one (#33)
+- apt instructions without a placeholder for the suite (#34)
+* Thu Dec 03 2026 bartzi - 1.2.10-1
+- Debian packages for Kali, Debian 13, Ubuntu 26.04 and 26.10 (#31)
+* Thu Dec 03 2026 bartzi - 1.2.9-1
+- Packages for AlmaLinux / RHEL 10 (#32)
 * Mon Nov 30 2026 bartzi - 1.2.8-1
 - Documentation for the public repository (README, DESIGN)
 * Mon Nov 30 2026 bartzi - 1.2.7-1

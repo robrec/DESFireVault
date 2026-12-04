@@ -1,6 +1,6 @@
 # DESFireVault – Design
 
-As of version 1.2.1 (2026-11-29) – CLI, KDE app, FIDO2 over USB and CI/CD
+As of version 1.3.0 (2026-12-05) – CLI, KDE app, FIDO2 over USB and CI/CD
 working; open points at the end. Byte-exact formats: [docs/CRYPTO.md](docs/CRYPTO.md).
 
 ## Purpose
@@ -16,8 +16,10 @@ Target platforms:
 
 - Linux x86_64 and aarch64 (desktop/laptop).
 - **Flipper One** (aarch64, Flipper OS / Debian). The Flipper One has no NFC;
-  a Proxmark3 is connected over USB-C. Later the app should be usable on the
-  Flipper One's display.
+  a Proxmark3 is connected over USB-C. Two ways to use it: the built-in
+  display gets an interface of its own in the Flipper style, and Flipper
+  OS's Desktop profile (HDMI, keyboard) runs the KDE app like any aarch64
+  Linux; see "User interface (Flipper One)".
 
 Reference hardware: Proxmark3 Easy (512 KB), MIFARE DESFire EV3 8K.
 
@@ -95,10 +97,11 @@ in KDE style (Kirigami / Plasma components).
   bus (`dbus-monitor`). Here, passwords, PINs and secrets are therefore only
   entered and shown in windows of the DESFireVault process. The applet only
   sees state and entry names.
-- Without KDE (or on the Flipper One) the same Kirigami interface runs as a
-  normal or full-screen window without the applet. Kirigami is built for
-  small and mobile displays; all flows work without much typing (choice
-  lists, word suggestions, yes/no questions).
+- Without KDE the same Kirigami interface runs as a normal window without
+  the applet. All flows work without much typing (choice lists, word
+  suggestions, yes/no questions). On the Flipper One it runs in the Desktop
+  profile; the built-in display gets an interface of its own, see "User
+  interface (Flipper One)".
 - Recommendation: run under Wayland. Under X11 other programs can read
   keyboard and screen.
 
@@ -149,6 +152,106 @@ in KDE style (Kirigami / Plasma components).
   `LC_ALL`, `LC_MESSAGES`, `LANG` (the first one set counts, `de*` =
   German). Tests check that every `qsTr` text is translated and the
   placeholders match. No Qt Linguist needed (not in the CI either).
+
+### User interface (Flipper One)
+
+Planned, not implemented. Flipper OS is Debian with several profiles
+(No-Graphics, Minimal, Router, TV-Media-Box, Desktop), so there are two ways
+to use DESFireVault on the device:
+
+- **Panel app** on the built-in display, in every profile with flipctl: an
+  interface of its own in the style of the device; the Kirigami interface is
+  not ported. It shares the core (`vault`, `desfire`, `pm3`) like CLI and
+  KDE app (principle 5). Everything below is about this app unless it says
+  otherwise.
+- **Desktop profile** (HDMI monitor, keyboard): the KDE app unchanged, with
+  all its functions and protections, as on any aarch64 Linux. Needs a
+  `.deb` for Debian trixie (aarch64), since we only ship RPMs so far.
+- Only one of the two may use the Proxmark3 at a time (same topic as
+  several readers, issue #26).
+
+#### Panel app
+
+- **Device:** display 256×144 px, grey levels only; D-pad, OK, Back and five
+  soft keys whose meaning the app sets (Escape/Close, View, Power, Edit,
+  Run). No keyboard.
+- **Framework:** `flipctl-app` from
+  [flipctl-slint](https://github.com/flipperdevices/flipctl-slint) – Rust +
+  Slint, the widgets flipctl's own screens are built from (detail rows, menu,
+  log, canvas, modal, on-screen keyboard, status bar, soft keys). An app is
+  a Wayland client that flipctl puts on the panel. A crate of its own
+  (where it lives: see "Build and CI" below); flipctl-slint is pinned to a
+  commit, because it is at an early stage and its API still changes.
+- **Delivery:** `desfirevault-aarch64.fap.AppImage` with `app.toml`
+  (`name = "DESFireVault"`), in `~/Apps/NFC/` – the Apps list shows the
+  folder "NFC" with DESFireVault inside; no `.deb` for the panel app. Apps started by flipctl may open USB
+  serial devices, so the Proxmark3 works.
+- **English only:** the panel fonts cover printable ASCII (32–126) only;
+  umlauts, `ß`, dashes and `…` would be drawn as `?`.
+- **Secrets stay in our process:** passwords and PINs are entered with
+  `TextInputBody` drawn by our own app, never with `type_text`, which runs
+  flipctl's keyboard and hands the text over flipctl's socket through the
+  flipctl process (same rule as for the applet).
+- **License:** a binary that links Slint is GPL-3.0-only; compatible with
+  our GPL-3.0-or-later.
+- **Toolchain:** Slint 1.17 needs Rust ≥ 1.92, the workspace says 1.85.
+  Built natively on an aarch64 host.
+- **Development without a device:** headless render tests (`render`
+  feature, 256×144 grey images); the official Flipper OS image in QEMU/KVM
+  with the community tool f1emu. The emulator has no USB, so flows run
+  against the software card (`desfire::mock`).
+- **Scope (decided 2026-12-04):** everything the KDE app does – set up,
+  unlock, show, add, rename, remove, clone, backup file, card information,
+  card and vault settings, FIDO2 – except the SSH agent.
+- **FIDO2 is included** (decided 2026-12-04): the USB-C port is a full
+  port, so a USB-C hub carries the Proxmark3 and a security key side by
+  side. Creating and using FIDO2 slots works as in the KDE app; the PIN is
+  entered with the on-screen keyboard like a password, "Touch your security
+  key" is a screen of its own. Without a hub the app says that a key is
+  needed rather than offering a dead end. Still to check on the device:
+  access to `/dev/hidraw*`. On the desktop it comes from `uaccess` (logind
+  seat ACL); flipctl's apps run in a system unit without a seat session and
+  its groups grant no hidraw access, so a udev rule for FIDO devices is
+  probably needed – which an AppImage cannot install itself.
+- **Password entry:** `TextInputBody`, flipctl's on-screen keyboard, drawn
+  by our own app (see above). The same for recovery keys and PICC key
+  passwords. Where the KDE app already avoids typing (choice lists, BIP39
+  word suggestions, yes/no), the Flipper does the same with the D-pad.
+- **Protection:** `observers` and `netguard` are both integrated.
+  - `observers`, with the checks that concern the whole system, not only a
+    screen: a program holding `/dev/input/event*` open and the user in the
+    `input` group (the Flipper's buttons are input devices, so this reads
+    the password as it is entered with the D-pad; note that flipctl's unit
+    itself puts the app's user in `input` for the buttons, so on the
+    Flipper that check must look at other programs holding the button
+    device, not at the group), remote access running
+    (possible in the Desktop profile), `LD_PRELOAD`. Screen recording over
+    PipeWire concerns the HDMI screen only and is not checked by the panel
+    app.
+  - **New check, panel app only:** a flipctl remote viewer is connected.
+    flipctl streams the panel to the network
+    (`remote view http://[::]:8899/`), so anyone who can reach that port
+    may see what the display shows – the onlooker case `observers` exists
+    for.
+  - While a remote viewer is connected the app warns and shows no secrets
+    (seeds, passwords, keys stay hidden until it is gone).
+  - `netguard` is used, as on the desktop a per-vault option (decided
+    2026-12-04; the setting travels with the card, and always cutting the
+    network would break the Router profile for the devices behind it).
+    With the network off the stream cannot be reached either.
+  - Still to check on the device: whether the stream asks for
+    authentication, how a connected viewer can be detected from an app,
+    and whether `nmcli networking off` is allowed to the user flipctl runs
+    apps as.
+- **Build and CI (decided 2026-12-04):** the panel app's code lives in this
+  repository, in `flipper/` with a `[workspace]` and `Cargo.lock` of its
+  own and `rust-version = "1.92"`; it takes `vault`, `desfire`, `pm3` and
+  `fido2` by path. The main workspace stays at 1.85, and RPM vendoring,
+  `cargo deny` and the existing CI jobs do not see Slint. A separate
+  tooling repository holds the emulator setup, the AppImage build chain and
+  the CI/CD that checks out DESFireVault, builds the AppImage and tests it
+  in the emulator (needs a runner with `/dev/kvm`, e.g. an aarch64 runner).
+  It is kept general, so other Flipper apps can use it too.
 
 ### Flow
 
@@ -321,6 +424,14 @@ removed later without re-encrypting the content.
 | recovery key (opt-in) | HKDF(recovery key) | 160 random bits, shown once (`XXXX-XXXX-…`), verification question at setup |
 
 - Several FIDO2 keys (e.g. a spare key) each get a slot of their own.
+- **Slot kind 4 is retired.** 1.2.5 to 1.2.11 had "security key registered
+  in advance" (#30): a slot added while the key was elsewhere, through a
+  P-256 key agreement whose public values sit in the readable header. A
+  quantum computer could compute the KEK from them, and with it the DEK,
+  without the key (#35). Removed in 1.2.12; such a slot is now read as an
+  unknown kind, opens nothing, blocks switching two-factor and can be
+  removed. The number 4 stays taken. Every slot kind needs the factor
+  itself to derive its KEK; no public-key wrapping in the readable header.
 - **Names** ("YubiKey blue", "paper in the safe") are stored encrypted in
   the vault content (slot fingerprint → name), not in the readable header.
   "Which key is this?" asks the plugged-in key for its slot
@@ -834,7 +945,9 @@ Version 1.2 is done (see milestones). Open, in this order:
    the retries in the vault code catch it. Open: the app with a real vault
    on EV1.
 2. **Plasma applet** modelled on plasma-vault (state over D-Bus).
-3. **Flipper One:** `.deb` for Flipper OS, operated through the display.
+3. **Flipper One:** panel app with `flipctl-app` as an AppImage, and a
+   `.deb` of the KDE app for the Desktop profile; see "User interface
+   (Flipper One)".
 4. **FIDO2 over NFC** is implemented, but not usable with a Proxmark3 Easy +
    YubiKey because of the weak coupling; needs a better reader.
 5. **CI:** hardware-in-the-loop job (Proxmark3 + development card at the
@@ -848,6 +961,13 @@ Version 1.2 is done (see milestones). Open, in this order:
    issue #26.
 9. **Later:** PC/SC readers, more entry types (issue #24), MIFARE Classic
    (issue #4), optional FIPS profile (issue #16).
+10. **BIP39 in other languages** (today English only, `entry.rs`): the
+    language has to be stored per entry, which touches the vault format.
+    Czech, Italian and Portuguese are plain ASCII. Spanish (334 words) and
+    French (366) have accents, but stay unique without them, so the
+    Flipper shows and accepts `abaco` for `ábaco`; the seed is still derived
+    from the real word. Japanese, Korean and Chinese cannot be shown with
+    the Flipper's fonts – desktop only there.
 
 ## Milestones
 
@@ -878,7 +998,10 @@ Version 1.2 is done (see milestones). Open, in this order:
     security features and cryptography (#19–#21), About page (#22), UI
     changes (#23); EV1 tested on real hardware. 1.2.1: PICC keys as
     passwords, factory key preselected.
-11. ⏳ v1.3: documentation in English (#27), console warnings (#25),
-    several readers (#26), more entry types (#24).
-12. ⏳ v1.5: MIFARE Classic and an overview of all card types in the app
+11. ✅ **Version 1.3.0** (milestone v1.3): documentation in English
+    (#27), several readers chosen by USB socket (#26), README rewritten,
+    Flipper One app as a preview (`flipper/`, not released).
+12. ⏳ v1.4: more entry types (#24), console warnings to watch (#25),
+    panic password (#36), YubiKey challenge-response (#37).
+13. ⏳ v1.5: MIFARE Classic and an overview of all card types in the app
     (issue #4), optional FIPS profile (#16); applet, Flipper One.

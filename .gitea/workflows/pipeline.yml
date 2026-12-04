@@ -1,6 +1,8 @@
 # DESFireVault pipeline. Every stage runs only if the previous one passed:
 #
 #   aarch64 (runner fedora-aarch64):  test-aarch64 -> rpm-aarch64
+#   el10    (tags, AlmaLinux 10 container): rpm-el10-<arch> (#32)
+#   deb     (tags, containers): deb-<arch> for Kali, Debian 13, Ubuntu 26.04/26.10 (#31)
 #   deny    (runner fedora-aarch64):  cargo deny (RustSec advisories,
 #                                     GPL-3-compatible licences, sources)
 #   release (tags only):              needs rpm-aarch64 and deny
@@ -151,6 +153,154 @@ jobs:
           name: rpm-x86_64
           path: rpmbuild/RPMS/*/*.rpm
 
+  # ---- AlmaLinux / RHEL 10 (releases only) ---------------------------------
+  # The same RPM built on EL10 (Qt 6.10, KDE from EPEL). A Fedora RPM is
+  # tied to Fedora's Qt (QML compiled against its private API) and does not
+  # install there (#32). Runs only for release tags, so pushes stay fast.
+  rpm-el10-aarch64:
+    needs: test-aarch64
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: fedora-aarch64
+    container:
+      image: almalinux:10
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install epel-release
+          dnf config-manager --set-enabled crb
+          dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros python3
+      - uses: actions/checkout@v4
+      - name: Build the RPM (check the version and sign)
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          packaging/ci-rpm.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      - name: Keep the RPM
+        uses: actions/upload-artifact@v3
+        with:
+          name: rpm-el10-aarch64
+          path: rpmbuild/RPMS/*/*.rpm
+
+  rpm-el10-x86_64:
+    needs: test-x86_64
+    if: startsWith(github.ref, 'refs/tags/v') && (vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
+    runs-on: fedora
+    container:
+      image: almalinux:10
+    steps:
+      - name: Install tools
+        run: |
+          dnf -y -q install epel-release
+          dnf config-manager --set-enabled crb
+          dnf -y -q install git nodejs cargo rust gcc gcc-c++ lld qt6-qtbase-devel qt6-qtdeclarative-devel rpm-build rpm-sign gnupg2 dnf-plugins-core systemd-rpm-macros python3
+      - uses: actions/checkout@v4
+      - name: Build the RPM (check the version and sign)
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          packaging/ci-rpm.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      - name: Keep the RPM
+        uses: actions/upload-artifact@v3
+        with:
+          name: rpm-el10-x86_64
+          path: rpmbuild/RPMS/*/*.rpm
+
+  # ---- Debian family (releases only) ------------------------------------------
+  # .deb packages, one build per system (the QML is bound to its exact Qt):
+  # Kali rolling, Debian 13, Ubuntu 26.04 LTS and 26.10. desfirevault (CLI
+  # only, no desktop needed) and desfirevault-gui (KDE app) (#31).
+  deb-aarch64:
+    needs: test-aarch64
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: fedora-aarch64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: kali, image: "kalilinux/kali-rolling", suffix: "~kali", backports: "" }
+          - { system: debian13, image: "debian:13", suffix: "~deb13", backports: "yes" }
+          - { system: ubuntu26.04, image: "ubuntu:26.04", suffix: "~ubuntu26.04", backports: "" }
+          - { system: ubuntu26.10, image: "ubuntu:26.10", suffix: "~ubuntu26.10", backports: "" }
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          BACKPORTS: ${{ matrix.backports }}
+        run: |
+          apt-get -qq update
+          apt-get -qq install -y git nodejs gcc g++ lld dpkg-dev python3 qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools
+          # Debian stable's own Rust is too old for the code: take the
+          # official backports (only for building; users need no Rust).
+          if [ -n "$BACKPORTS" ]; then
+            . /etc/os-release
+            echo "deb http://deb.debian.org/debian ${VERSION_CODENAME}-backports main" > /etc/apt/sources.list.d/backports.list
+            apt-get -qq update
+            apt-get -qq install -y -t "${VERSION_CODENAME}-backports" cargo rustc
+          else
+            apt-get -qq install -y cargo rustc
+          fi
+      - uses: actions/checkout@v4
+      - name: Build the packages (check the version)
+        env:
+          DEB_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          packaging/ci-deb.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      - name: Keep the packages
+        uses: actions/upload-artifact@v3
+        with:
+          name: deb-${{ matrix.system }}-aarch64
+          path: debbuild/*.deb
+
+  deb-x86_64:
+    needs: test-x86_64
+    if: startsWith(github.ref, 'refs/tags/v') && (vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
+    runs-on: fedora
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: kali, image: "kalilinux/kali-rolling", suffix: "~kali", backports: "" }
+          - { system: debian13, image: "debian:13", suffix: "~deb13", backports: "yes" }
+          - { system: ubuntu26.04, image: "ubuntu:26.04", suffix: "~ubuntu26.04", backports: "" }
+          - { system: ubuntu26.10, image: "ubuntu:26.10", suffix: "~ubuntu26.10", backports: "" }
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Install tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          BACKPORTS: ${{ matrix.backports }}
+        run: |
+          apt-get -qq update
+          apt-get -qq install -y git nodejs gcc g++ lld dpkg-dev python3 qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools
+          # Debian stable's own Rust is too old for the code: take the
+          # official backports (only for building; users need no Rust).
+          if [ -n "$BACKPORTS" ]; then
+            . /etc/os-release
+            echo "deb http://deb.debian.org/debian ${VERSION_CODENAME}-backports main" > /etc/apt/sources.list.d/backports.list
+            apt-get -qq update
+            apt-get -qq install -y -t "${VERSION_CODENAME}-backports" cargo rustc
+          else
+            apt-get -qq install -y cargo rustc
+          fi
+      - uses: actions/checkout@v4
+      - name: Build the packages (check the version)
+        env:
+          DEB_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          packaging/ci-deb.sh "${{ github.run_number }}" "${{ github.ref }}" "${{ github.ref_name }}"
+      - name: Keep the packages
+        uses: actions/upload-artifact@v3
+        with:
+          name: deb-${{ matrix.system }}-x86_64
+          path: debbuild/*.deb
+
   # ---- testing (green pushes to main) --------------------------------------
   # The signed RPM of every green push to main in a dnf repository of its
   # own (group "desfirevault-testing"), for testing before a release.
@@ -182,12 +332,12 @@ jobs:
   # Without x86_64: aarch64 RPM + deny. With x86_64 requested: waits for
   # both RPMs. Exactly one of the two jobs runs for a tag.
   release:
-    needs: [rpm-aarch64, deny]
+    needs: [rpm-aarch64, rpm-el10-aarch64, deb-aarch64, deny]
     if: startsWith(github.ref, 'refs/tags/v') && !(vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils
+        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils dpkg
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v3
         with:
@@ -207,12 +357,12 @@ jobs:
         run: packaging/ci-release.sh artifacts
 
   release-with-x86_64:
-    needs: [rpm-x86_64, rpm-aarch64, deny]
+    needs: [rpm-x86_64, rpm-aarch64, rpm-el10-x86_64, rpm-el10-aarch64, deb-x86_64, deb-aarch64, deny]
     if: startsWith(github.ref, 'refs/tags/v') && (vars.BUILD_X86 == 'true' || contains(github.event.head_commit.message, '[x86]') || github.event.inputs.x86 == 'true')
     runs-on: fedora-aarch64
     steps:
       - name: Install tools
-        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils
+        run: dnf -y -q install git nodejs jq rpm gnupg2 curl diffutils dpkg
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v3
         with:

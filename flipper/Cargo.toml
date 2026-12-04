@@ -1,0 +1,49 @@
+# DESFireVault on the Flipper One's built-in display (DESIGN.md, "User interface
+# (Flipper One)"). A workspace of its own: Slint needs Rust >= 1.92 and brings a
+# few hundred crates, none of which the main workspace, the RPM, cargo deny or the
+# existing CI jobs should see. The core crates are taken by path.
+[workspace]
+resolver = "3"
+
+[package]
+name = "desfirevault-flipper"
+version = "0.1.0"
+# 2021 like flipctl-slint's own apps: flipctl_app::main! and the generated Slint
+# code are only tested there in that edition.
+edition = "2021"
+rust-version = "1.92"
+# The source; the binary links Slint and is therefore GPL-3.0-only.
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+vault = { path = "../crates/vault" }
+desfire = { path = "../crates/desfire" }
+pm3 = { path = "../crates/pm3" }
+fido2 = { path = "../crates/fido2" }
+netguard = { path = "../crates/netguard" }
+zeroize = "1"
+# flipctl-slint is at an early stage and its API still changes: pinned to the
+# commit this app was written against (the same one in all three places).
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint", rev = "34fe9d2f3a85c93b48629c14f8c44f6d04b00c0e" }
+slint = { version = "1.17", default-features = false, features = [
+    "compat-1-2", "backend-winit-wayland", "renderer-software", "std" ] }
+
+[dev-dependencies]
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint", rev = "34fe9d2f3a85c93b48629c14f8c44f6d04b00c0e", features = ["render"] }
+
+[build-dependencies]
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint", rev = "34fe9d2f3a85c93b48629c14f8c44f6d04b00c0e", features = ["build"] }
+
+# As the main workspace, except that flipctl's apps use opt-level "z": not here,
+# because the Argon2 KDF (256 MiB) would get much slower on the device.
+[profile.release]
+panic = "abort"
+strip = true
+lto = true
+codegen-units = 1
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

@@ -37,7 +37,13 @@ const WRAPPED_LEN: usize = 32 + 16;
 const KIND_PASSWORD: u8 = 1;
 const KIND_RECOVERY: u8 = 2;
 const KIND_FIDO2: u8 = 3;
-const KIND_FIDO2_REGISTERED: u8 = 4;
+/// Kind 4 was "security key registered in advance" (1.2.5 to 1.2.11). It was
+/// removed: its slot was made with a P-256 key agreement whose public values
+/// sit in the readable header, which a quantum computer could turn into the
+/// vault key (issue #35). The number stays taken, so no later kind is ever
+/// mistaken for it. Such a slot is read as [`SlotKind::Unknown`]: it is
+/// kept, opens nothing and can be removed.
+pub const KIND_RETIRED_REGISTERED: u8 = 4;
 /// Every slot ends with nonce [24] | wrapped [48]; an unknown kind keeps
 /// whatever comes before as its public parameters.
 const SLOT_TAIL: usize = 24 + WRAPPED_LEN;
@@ -59,19 +65,9 @@ pub enum SlotKind {
         pin_required: bool,
         password: Option<([u8; 16], Argon2Params)>,
     },
-    /// A FIDO2 key registered in advance (issue #30): added without the key
-    /// being there, through the public key derived from its hmac-secret for
-    /// `hmac_salt` (see [`crate::registered`]). `ephemeral` is this slot's
-    /// own key-agreement key; `recipient` the registered public key.
-    Fido2Registered {
-        credential_id: Vec<u8>,
-        hmac_salt: [u8; 32],
-        pin_required: bool,
-        recipient: [u8; 33],
-        ephemeral: [u8; 33],
-    },
-    /// A kind this version does not know (made by a newer DESFireVault):
-    /// kept unchanged, cannot be used here.
+    /// A kind this version does not know (made by a newer DESFireVault, or
+    /// the retired [`KIND_RETIRED_REGISTERED`]): kept unchanged, cannot be
+    /// used here.
     Unknown {
         code: u8,
         public: Vec<u8>,
@@ -84,7 +80,6 @@ impl SlotKind {
             SlotKind::Password { .. } => KIND_PASSWORD,
             SlotKind::Recovery { .. } => KIND_RECOVERY,
             SlotKind::Fido2 { .. } => KIND_FIDO2,
-            SlotKind::Fido2Registered { .. } => KIND_FIDO2_REGISTERED,
             SlotKind::Unknown { code, .. } => *code,
         }
     }
@@ -98,29 +93,23 @@ impl SlotKind {
             SlotKind::Fido2 {
                 password: Some(_), ..
             } => "FIDO2 security key + password",
-            SlotKind::Fido2Registered { .. } => "FIDO2 security key (registered in advance)",
+            SlotKind::Unknown {
+                code: KIND_RETIRED_REGISTERED,
+                ..
+            } => "security key registered in advance (no longer supported)",
             SlotKind::Unknown { .. } => "unknown unlock method (from a newer DESFireVault)",
         }
     }
 
-    /// FIDO2 parameters of a security-key slot of either kind:
-    /// `(credential_id, hmac_salt, pin_required, needs_password)`.
-    pub fn fido2(&self) -> Option<(&[u8], &[u8; 32], bool, bool)> {
-        match self {
-            SlotKind::Fido2 {
-                credential_id,
-                hmac_salt,
-                pin_required,
-                password,
-            } => Some((credential_id, hmac_salt, *pin_required, password.is_some())),
-            SlotKind::Fido2Registered {
-                credential_id,
-                hmac_salt,
-                pin_required,
+    /// A slot of the retired kind [`KIND_RETIRED_REGISTERED`].
+    pub fn is_retired(&self) -> bool {
+        matches!(
+            self,
+            SlotKind::Unknown {
+                code: KIND_RETIRED_REGISTERED,
                 ..
-            } => Some((credential_id, hmac_salt, *pin_required, false)),
-            _ => None,
-        }
+            }
+        )
     }
 
     fn encode_public(&self, out: &mut Vec<u8>) {
@@ -149,20 +138,6 @@ impl SlotKind {
                     out.extend_from_slice(salt);
                     params(out, p);
                 }
-            }
-            SlotKind::Fido2Registered {
-                credential_id,
-                hmac_salt,
-                pin_required,
-                recipient,
-                ephemeral,
-            } => {
-                out.push(credential_id.len() as u8);
-                out.extend_from_slice(credential_id);
-                out.extend_from_slice(hmac_salt);
-                out.push(u8::from(*pin_required));
-                out.extend_from_slice(recipient);
-                out.extend_from_slice(ephemeral);
             }
             SlotKind::Unknown { public, .. } => out.extend_from_slice(public),
         }
@@ -199,20 +174,8 @@ impl SlotKind {
                     password,
                 }
             }
-            KIND_FIDO2_REGISTERED => {
-                let n = usize::from(r.u8()?);
-                let credential_id = r.take(n)?.to_vec();
-                let hmac_salt = r.array()?;
-                let flags = r.u8()?;
-                SlotKind::Fido2Registered {
-                    credential_id,
-                    hmac_salt,
-                    pin_required: flags & 1 != 0,
-                    recipient: r.array()?,
-                    ephemeral: r.array()?,
-                }
-            }
-            // Newer kinds: everything before nonce and wrapped key.
+            // Newer kinds and the retired kind 4: everything before nonce
+            // and wrapped key.
             _ => {
                 let n =
                     r.b.len()
@@ -277,10 +240,6 @@ pub enum Factor<'a> {
         hmac_secret: &'a [u8],
         password: Option<&'a [u8]>,
     },
-    /// The KEK itself, for a slot of a security key registered in advance:
-    /// made with the registered public key while the key is not there
-    /// ([`crate::registered::wrap_for`]). Accepted for that kind only.
-    Kek(&'a Locked),
 }
 
 impl Header {
@@ -349,19 +308,6 @@ impl Header {
                     (Some(_), None) => return Err(Error::WrongFactor),
                 }
                 kdf::hkdf(&ikm, vault_id, b"DFV1 kek fido2", kek.as_mut());
-            }
-            (
-                SlotKind::Fido2Registered {
-                    recipient,
-                    ephemeral,
-                    ..
-                },
-                Factor::Fido2 { hmac_secret, .. },
-            ) => {
-                return crate::registered::kek_from_secret(hmac_secret, recipient, ephemeral);
-            }
-            (SlotKind::Fido2Registered { .. }, Factor::Kek(k)) => {
-                kek.as_mut().copy_from_slice(k.as_ref());
             }
             _ => return Err(Error::WrongFactor),
         }
@@ -511,7 +457,6 @@ impl Header {
                 (SlotKind::Password { .. }, Factor::Password(_))
                     | (SlotKind::Recovery { .. }, Factor::Recovery(_))
                     | (SlotKind::Fido2 { .. }, Factor::Fido2 { .. })
-                    | (SlotKind::Fido2Registered { .. }, Factor::Fido2 { .. })
             );
             if fits {
                 match self.open_slot_full(i, factor) {

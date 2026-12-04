@@ -1699,7 +1699,6 @@ de: Legen Sie die neue Karte auf.
 en: The card on the reader cannot take the copy.
 de: Die aufgelegte Karte kann die Kopie nicht aufnehmen.
 
-
 en: The card on the reader changed - put the new card on again.
 de: Die aufgelegte Karte hat gewechselt – legen Sie die neue Karte wieder auf.
 
@@ -1994,7 +1993,6 @@ de: Aktueller PICC-Masterkey der Karte:
 en: Factory key (16 zero bytes, as delivered)
 de: Werksschlüssel (16 Null-Bytes, wie ausgeliefert)
 
-
 en: Hex key
 de: Hex-Key
 
@@ -2199,53 +2197,11 @@ de: Jetzt löschen
 en: Seeds and SSH keys are not copied to the clipboard.
 de: Seeds und SSH-Schlüssel werden nicht in die Zwischenablage kopiert.
 
-en: Security keys registered in advance
-de: Vorab registrierte Security-Keys
-
-en: A backup key kept elsewhere (deposit box, family, friends) can be registered once and then added to vaults without fetching it. Only public data is saved on this computer.
-de: Ein Backup-Key, der woanders liegt (Schließfach, Familie, Freunde), lässt sich einmal registrieren und danach ohne ihn zu holen in Tresore einbinden. Auf diesem Rechner werden nur öffentliche Daten gespeichert.
-
 en: PIN on every unlock
 de: PIN bei jedem Entsperren
 
-en: Add to this vault
-de: Zu diesem Tresor hinzufügen
-
-en: No key registered yet.
-de: Noch kein Key registriert.
-
-en: Register a key for later …
-de: Key für später registrieren …
-
-en: Register a key for later
-de: Key für später registrieren
-
 en: Register
 de: Registrieren
-
-en: Plug in only the key to register. It is asked three times (touch it when it blinks): to register, and to check it right away.
-de: Stecken Sie nur den zu registrierenden Key ein. Er wird dreimal gefragt (berühren, wenn er blinkt): zum Registrieren und um es gleich zu prüfen.
-
-en: Name, e.g. "YubiKey in the deposit box"
-de: Name, z. B. „YubiKey im Schließfach“
-
-en: Ask for the key's PIN on every unlock (fixed now, cannot be changed later)
-de: Bei jedem Entsperren nach der PIN des Keys fragen (wird jetzt festgelegt, später nicht änderbar)
-
-en: Good to know: all vaults with this registered key share one secret of the key. Whoever captures it once (malware while unlocking) could open all of them, not only one. The key itself is still needed to get that secret. Vaults with it need DESFireVault 1.2.5 or newer.
-de: Gut zu wissen: Alle Tresore mit diesem registrierten Key teilen sich ein Geheimnis des Keys. Wer es einmal abgreift (Schadsoftware beim Entsperren), könnte alle öffnen, nicht nur einen. Um an das Geheimnis zu kommen, braucht man aber weiterhin den Key selbst. Tresore damit brauchen DESFireVault 1.2.5 oder neuer.
-
-en: This registered key is gone (its file was removed).
-de: Dieser registrierte Key ist weg (seine Datei wurde gelöscht).
-
-en: Give the key a name.
-de: Geben Sie dem Key einen Namen.
-
-en: registered in advance; touch + PIN on every unlock
-de: vorab registriert; Berühren + PIN bei jedem Entsperren
-
-en: registered in advance; touch to unlock
-de: vorab registriert; Berühren zum Entsperren
 
 en: Unknown unlock method
 de: Unbekannte Entsperrmethode
@@ -2255,3 +2211,46 @@ de: von einer neueren DESFireVault-Version – zum Verwenden aktualisieren
 
 en: Read %1× since (pasted, or by another program).
 de: Seitdem %1× gelesen (eingefügt oder von einem anderen Programm).
+
+en: Security key registered in advance
+de: Vorab registrierter Security-Key
+
+en: no longer supported - remove it; add the key again when you have it at hand
+de: nicht mehr unterstützt – bitte entfernen; den Key erneut hinzufügen, wenn Sie ihn zur Hand haben
+
+en: this vault has a security key registered in advance, which is no longer supported; remove that unlock method to switch two-factor
+de: Dieser Tresor hat einen vorab registrierten Security-Key, der nicht mehr unterstützt wird; entfernen Sie diese Entsperrmethode, um Zwei-Faktor umzuschalten
+
+# ---- Several readers (issue #26) -----------------------------------------
+en: Reader
+de: Lesegerät
+
+en: Reader: %1
+de: Lesegerät: %1
+
+en: Look again
+de: Erneut suchen
+
+en: Choose the Proxmark3 this window works with. Readers are named by the USB socket they are plugged into, so keep each reader in its socket. The choice is saved for the next start.
+de: Wählen Sie den Proxmark3, mit dem dieses Fenster arbeitet. Lesegeräte heißen nach der USB-Buchse, in der sie stecken – lassen Sie deshalb jedes Lesegerät in seiner Buchse. Die Wahl wird für den nächsten Start gespeichert.
+
+en: No Proxmark3 connected
+de: Kein Proxmark3 angeschlossen
+
+en: Connect the reader; it shows up here by itself.
+de: Schließen Sie das Lesegerät an; es erscheint hier von selbst.
+
+en: %1 (now %2)
+de: %1 (gerade %2)
+
+en: This window now uses the reader at %1.
+de: Dieses Fenster nutzt jetzt das Lesegerät an %1.
+
+en: Several readers at once: start one window per reader, each with its port, e.g. "desfirevault-gui %1". Its window title names the reader, and "Start at login" then remembers that reader.
+de: Mehrere Lesegeräte gleichzeitig: Starten Sie je Lesegerät ein Fenster mit seinem Port, z. B. „desfirevault-gui %1“. Der Fenstertitel nennt dann das Lesegerät, und „Bei der Anmeldung starten“ merkt sich dieses Lesegerät.
+
+en: Reader changed - vault locked.
+de: Lesegerät gewechselt – Tresor gesperrt.
+
+en: Could not save the reader: {}
+de: Das Lesegerät konnte nicht gespeichert werden: {}

@@ -28,6 +28,8 @@ for v in TAG GH_REPO GH_DEPLOY_KEY API TOKEN; do
     [ -n "${!v:-}" ] || { echo "$v is not set" >&2; exit 1; }
 done
 version="${TAG#v}"
+# Secrets may carry a final newline or CRs; a token never has whitespace.
+GH_PUSH_TOKEN=$(printf '%s' "${GH_PUSH_TOKEN:-}" | tr -d '[:space:]')
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -75,7 +77,23 @@ done
 (cd "$work/assets" && sha256sum -c --quiet SHA256SUMS)
 # The token works for this repository (else stop before pushing).
 if [ -n "${GH_PUSH_TOKEN:-}" ]; then
-    gh "$gh_api" > /dev/null || { echo "GH_PUSH_TOKEN does not give access to ${GH_REPO}" >&2; exit 1; }
+    # Say why: GitHub's answer (e.g. "Bad credentials" for an expired or
+    # revoked token), never the token itself.
+    code=$(curl -sS -o "$work/gh-check.json" -w '%{http_code}' \
+                -H "Authorization: Bearer ${GH_PUSH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" "$gh_api" || true)
+    # Which token is it? Type, length and a short hash - enough to compare
+    # with the one just created (printf %s TOKEN | sha256sum), nothing to
+    # reconstruct it from.
+    kind=other
+    case "$GH_PUSH_TOKEN" in github_pat_*) kind=fine-grained ;; ghp_*) kind=classic ;; esac
+    echo "GH_PUSH_TOKEN: ${kind}, ${#GH_PUSH_TOKEN} characters, sha256 $(printf '%s' "$GH_PUSH_TOKEN" | sha256sum | cut -c1-8)"
+    if [ "$code" != 200 ]; then
+        msg=$(jq -r '.message // empty' "$work/gh-check.json" 2>/dev/null || true)
+        echo "GH_PUSH_TOKEN does not give access to ${GH_REPO}: HTTP ${code}${msg:+ - ${msg}}" >&2
+        [ "$code" = 401 ] && echo "401: GitHub does not accept the token itself - expired or revoked? Check it under Settings > Developer settings > Fine-grained tokens and renew the secret." >&2
+        exit 1
+    fi
 else
     echo "::warning::GH_PUSH_TOKEN is not set: pushing snapshot and tag only, no GitHub release with the RPMs"
 fi
@@ -127,7 +145,7 @@ git push "$url" "${commit}:refs/heads/main" "${commit}:refs/tags/${TAG}"
 release_body() {
     local fpr
     fpr=$(gpg --with-colons --show-keys "$work/assets/RPM-GPG-KEY-desfirevault" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    printf 'DESFireVault %s.\n\n## Changes\n%s\n\n## Packages\nRPMs for Fedora, signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`). `desfirevault-%s.cdx.json`: software bill of materials (CycloneDX 1.5).\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.rpm\n```\n' \
+    printf 'DESFireVault %s.\n\n## Changes\n%s\n\n## Packages\nRPMs signed with the key `DESFireVault package signing` (fingerprint `%s`, attached as `RPM-GPG-KEY-desfirevault`). `SHA256SUMS` is signed with the same key (`SHA256SUMS.asc`). `desfirevault-%s.cdx.json`: software bill of materials (CycloneDX 1.5).\n\nPackages for Fedora (`.fc45` RPM), AlmaLinux / RHEL 10 (`.el10` RPM, KDE from EPEL) and Debian packages for Kali (`~kali`), Debian 13 (`~deb13`), Ubuntu 26.04 LTS (`~ubuntu26.04`) and 26.10 (`~ubuntu26.10`) (`desfirevault_*.deb` = command line only, `desfirevault-gui_*.deb` = KDE app) - take the one of your system (details: README, "Installation"):\n\n```\nsudo rpm --import RPM-GPG-KEY-desfirevault\nsudo dnf install ./desfirevault-*.fc45.$(uname -m).rpm    # Fedora\nsudo dnf install epel-release && sudo dnf install ./desfirevault-*.el10.$(uname -m).rpm    # AlmaLinux / RHEL 10\nsudo apt install ./desfirevault_*~kali_$(dpkg --print-architecture).deb ./desfirevault-gui_*~kali_$(dpkg --print-architecture).deb    # Kali; ~deb13 / ~ubuntu26.04 / ~ubuntu26.10 likewise\n```\n' \
         "$version" "$(cat "$work/changes")" "$fpr" "$version"
 }
 if [ -z "${GH_PUSH_TOKEN:-}" ]; then

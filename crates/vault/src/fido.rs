@@ -123,15 +123,7 @@ pub fn set_pin_required<C: Ctap>(
         ..
     }) = header.slots.get(index).map(|s| &s.kind)
     else {
-        return Err(Error::Invalid(
-            match header.slots.get(index).map(|s| &s.kind) {
-                Some(SlotKind::Fido2Registered { .. }) => {
-                    "a key registered in advance keeps its PIN setting; register it again and add it anew"
-                }
-                _ => "not a security key slot",
-            }
-            .into(),
-        ));
+        return Err(Error::Invalid("not a security key slot".into()));
     };
     if password.is_some() {
         return Err(Error::Invalid(
@@ -160,234 +152,20 @@ pub fn set_pin_required<C: Ctap>(
     })
 }
 
-/// A security key registered in advance (issue #30, see
-/// [`crate::registered`]): everything needed to add it to a vault without
-/// the key. Public data only - it can be saved and passed on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegisteredKey {
-    /// The user's name for it, e.g. "YubiKey in the deposit box".
-    pub name: String,
-    pub credential_id: Vec<u8>,
-    pub hmac_salt: [u8; 32],
-    pub pin_required: bool,
-    /// P-256 public key derived from the key's hmac-secret for `hmac_salt`.
-    pub public: [u8; 33],
-}
-
-impl RegisteredKey {
-    /// A new slot for this key: its parameters and the KEK to add it with
-    /// (`Vault::add_slot(kind, &Factor::Kek(&kek))` or [`crate::create`]).
-    pub fn slot(&self) -> Result<(SlotKind, crate::secmem::Locked), Error> {
-        let (ephemeral, kek) = crate::registered::wrap_for(&self.public)?;
-        Ok((
-            SlotKind::Fido2Registered {
-                credential_id: self.credential_id.clone(),
-                hmac_salt: self.hmac_salt,
-                pin_required: self.pin_required,
-                recipient: self.public,
-                ephemeral,
-            },
-            kek,
-        ))
-    }
-
-    /// As a small text file (`key=value` lines, hex).
-    pub fn to_text(&self) -> String {
-        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-        format!(
-            "# DESFireVault: security key registered in advance (public data, no secret)\n\
-             version=1\nname={}\ncredential={}\nsalt={}\npin={}\npublic={}\n",
-            self.name.replace(['\n', '\r'], " "),
-            hex(&self.credential_id),
-            hex(&self.hmac_salt),
-            u8::from(self.pin_required),
-            hex(&self.public)
-        )
-    }
-
-    /// Read [`RegisteredKey::to_text`] back.
-    pub fn from_text(s: &str) -> Result<Self, Error> {
-        let get = |k: &str| {
-            s.lines()
-                .filter_map(|l| l.split_once('='))
-                .find(|(key, _)| key.trim() == k)
-                .map(|(_, v)| v.trim().to_string())
-                .ok_or(Error::Format("registered key file incomplete"))
-        };
-        let unhex = |v: String| -> Result<Vec<u8>, Error> {
-            (0..v.len())
-                .step_by(2)
-                .map(|i| {
-                    v.get(i..i + 2)
-                        .and_then(|h| u8::from_str_radix(h, 16).ok())
-                        .ok_or(Error::Format("registered key file: bad hex"))
-                })
-                .collect()
-        };
-        if get("version")? != "1" {
-            return Err(Error::Format("registered key file of an unknown version"));
-        }
-        let credential_id = unhex(get("credential")?)?;
-        if credential_id.is_empty() || credential_id.len() > 255 {
-            return Err(Error::Format("registered key file: bad credential"));
-        }
-        let key = RegisteredKey {
-            name: get("name")?,
-            credential_id,
-            hmac_salt: unhex(get("salt")?)?
-                .try_into()
-                .map_err(|_| Error::Format("registered key file: bad salt"))?,
-            pin_required: get("pin")? == "1",
-            public: unhex(get("public")?)?
-                .try_into()
-                .map_err(|_| Error::Format("registered key file: bad public key"))?,
-        };
-        // Must be a point on the curve.
-        crate::registered::wrap_for(&key.public)?;
-        Ok(key)
-    }
-}
-
-/// Where registered keys are kept: `$XDG_CONFIG_HOME/desfirevault/keys`
-/// (default `~/.config/desfirevault/keys`).
-pub fn registered_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
-        .map(|p| p.join("desfirevault").join("keys"))
-}
-
-/// All registered keys (files `*.key` in [`registered_dir`]), by name.
-pub fn list_registered() -> Vec<RegisteredKey> {
-    let Some(dir) = registered_dir() else {
-        return Vec::new();
-    };
-    let mut v: Vec<RegisteredKey> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "key"))
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .filter_map(|t| RegisteredKey::from_text(&t).ok())
-        .collect();
-    v.sort_by_key(|k| k.name.to_lowercase());
-    v
-}
-
-/// Save a registered key in [`registered_dir`]; never overwrites (a name
-/// that exists already is refused). Returns the file.
-pub fn save_registered(key: &RegisteredKey) -> Result<std::path::PathBuf, Error> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let dir = registered_dir().ok_or(Error::Invalid("no home directory".into()))?;
-    if key.name.trim().is_empty() {
-        return Err(Error::Invalid("give the key a name".into()));
-    }
-    if list_registered()
-        .iter()
-        .any(|k| k.name.eq_ignore_ascii_case(key.name.trim()))
-    {
-        return Err(Error::Invalid(format!(
-            "a key named \"{}\" is registered already",
-            key.name.trim()
-        )));
-    }
-    let slug: String = key
-        .name
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| Error::Invalid(format!("{}: {e}", dir.display())))?;
-    let mut path = dir.join(format!("{slug}.key"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{slug}-{n}.key"));
-        n += 1;
-    }
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    f.write_all(key.to_text().as_bytes())
-        .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    Ok(path)
-}
-
-/// Register the plugged-in key in advance: a new credential, its
-/// hmac-secret for a fresh salt, and the public key derived from it.
-/// Checks right away that a slot made for it opens with the key again.
-/// `token` as for [`new_slot`] (needed with `pin_on_unlock`).
-pub fn register<C: Ctap>(
-    client: &mut Client<C>,
-    token: Option<&PinToken>,
-    name: &str,
-    pin_on_unlock: bool,
-) -> Result<RegisteredKey, Error> {
-    if pin_on_unlock && token.is_none() {
-        return Err(Error::Fido(fido2::Error::PinRequired));
-    }
-    let credential_id = client.make_credential(token, name)?;
-    if credential_id.len() > 255 {
-        return Err(Error::Invalid(
-            "credential ID too long for a key slot".into(),
-        ));
-    }
-    let mut hmac_salt = [0u8; 32];
-    getrandom_fill(&mut hmac_salt);
-    let uv = if pin_on_unlock { token } else { None };
-    let secret = client.hmac_secret(&credential_id, &hmac_salt, uv)?;
-    let key = RegisteredKey {
-        name: name.trim().to_string(),
-        credential_id,
-        hmac_salt,
-        pin_required: pin_on_unlock,
-        public: crate::registered::public_key(&*secret)?,
-    };
-    // Proof: wrap without the key, open with it (second touch).
-    let (
-        SlotKind::Fido2Registered {
-            recipient,
-            ephemeral,
-            ..
-        },
-        kek,
-    ) = key.slot()?
-    else {
-        unreachable!("slot() makes a registered slot");
-    };
-    let again = client.hmac_secret(&key.credential_id, &key.hmac_salt, uv)?;
-    let check = crate::registered::kek_from_secret(&*again, &recipient, &ephemeral)?;
-    if check.as_ref() != kek.as_ref() {
-        return Err(Error::Invalid(
-            "the key gave a different answer the second time; not registered".into(),
-        ));
-    }
-    Ok(key)
-}
-
 /// Which FIDO2 slots exist and whether any needs a PIN / password.
 pub fn slots_overview(header: &Header) -> (usize, bool, bool) {
     let mut n = 0;
     let (mut pin, mut pw) = (false, false);
     for s in &header.slots {
-        if let Some((_, _, pin_required, password)) = s.kind.fido2() {
+        if let SlotKind::Fido2 {
+            pin_required,
+            password,
+            ..
+        } = &s.kind
+        {
             n += 1;
-            pin |= pin_required;
-            pw |= password;
+            pin |= *pin_required;
+            pw |= password.is_some();
         }
     }
     (n, pin, pw)
@@ -403,17 +181,23 @@ pub fn find_key<C: Ctap>(
 ) -> Result<(usize, Zeroizing<[u8; 32]>), Error> {
     let mut last = Error::Fido(fido2::Error::NoCredential);
     for (i, s) in header.slots.iter().enumerate() {
-        let Some((credential_id, hmac_salt, pin_required, _)) = s.kind.fido2() else {
+        let SlotKind::Fido2 {
+            credential_id,
+            hmac_salt,
+            pin_required,
+            ..
+        } = &s.kind
+        else {
             continue;
         };
-        if pin_required && token.is_none() {
+        if *pin_required && token.is_none() {
             last = Error::Fido(fido2::Error::PinRequired);
             continue;
         }
         match client.hmac_secret(
             credential_id,
             hmac_salt,
-            if pin_required { token } else { None },
+            if *pin_required { token } else { None },
         ) {
             Ok(secret) => return Ok((i, secret)),
             Err(fido2::Error::NoCredential) => continue, // another key's slot
@@ -436,21 +220,27 @@ pub fn open<C: Ctap>(
 ) -> Result<Opened, Error> {
     let mut last = Error::Fido(fido2::Error::NoCredential);
     for (i, s) in header.slots.iter().enumerate() {
-        let Some((credential_id, hmac_salt, pin_required, needs_pw)) = s.kind.fido2() else {
+        let SlotKind::Fido2 {
+            credential_id,
+            hmac_salt,
+            pin_required,
+            password: needs_pw,
+        } = &s.kind
+        else {
             continue;
         };
-        if pin_required && token.is_none() {
+        if *pin_required && token.is_none() {
             last = Error::Fido(fido2::Error::PinRequired);
             continue;
         }
-        if needs_pw && password.is_none() {
+        if needs_pw.is_some() && password.is_none() {
             last = Error::WrongFactor;
             continue;
         }
         let secret = match client.hmac_secret(
             credential_id,
             hmac_salt,
-            if pin_required { token } else { None },
+            if *pin_required { token } else { None },
         ) {
             Ok(s) => s,
             Err(fido2::Error::NoCredential) => continue, // another key's slot
@@ -458,7 +248,7 @@ pub fn open<C: Ctap>(
         };
         let factor = Factor::Fido2 {
             hmac_secret: &*secret,
-            password: if needs_pw { password } else { None },
+            password: if needs_pw.is_some() { password } else { None },
         };
         match header.open_slot_full(i, &factor) {
             Ok(o) => return Ok(o),
@@ -487,71 +277,6 @@ mod tests {
         {
             *p = Argon2Params::MINIMUM;
         }
-    }
-
-    #[test]
-    fn key_registered_in_advance_is_added_without_it() {
-        // Issue #30: register the backup key once (with PIN on unlock),
-        // then add it to a vault while it is away, open the vault with it.
-        let mut backup = MockKey::new(Some("4321"), Protocol::V2);
-        let registered = {
-            let mut c = Client::connect(&mut backup).unwrap();
-            let t = pin_token(&mut c, Some("4321")).unwrap();
-            register(&mut c, t.as_ref(), "deposit box", true).unwrap()
-        };
-        let text = registered.to_text();
-        assert!(!text.contains("4321"));
-        let registered = RegisteredKey::from_text(&text).unwrap();
-        assert_eq!(registered.name, "deposit box");
-
-        // A password vault; the backup key is added without being there.
-        let mut card = MockCard::new(8192);
-        let mut d = Desfire::new(&mut card);
-        let pw_kind = SlotKind::Password {
-            salt: [3; 16],
-            params: Argon2Params::MINIMUM,
-        };
-        let mut v = create(
-            &mut d,
-            &[(pw_kind.clone(), Factor::Password(b"correct horse"))],
-            Some(Layout {
-                header: 512,
-                body: 256,
-            }),
-        )
-        .unwrap();
-        let (kind, kek) = registered.slot().unwrap();
-        v.add_slot(kind, &Factor::Kek(&kek)).unwrap();
-        v.add(crate::Kind::Text, "x", b"secret", 1).unwrap();
-        // Two-factor works without fetching the backup key: its KEK is known.
-        assert!(v.slots_without_kek().is_empty());
-        v.save(&mut d).unwrap();
-        drop(v);
-
-        // Opening with the key needs its PIN; then it opens.
-        let CardState::Vault(h) = probe(&mut d).unwrap() else {
-            panic!()
-        };
-        assert!(matches!(h.slots[1].kind, SlotKind::Fido2Registered { .. }));
-        let mut c = Client::connect(&mut backup).unwrap();
-        assert!(matches!(
-            open(&mut c, &h, None, None),
-            Err(Error::Fido(fido2::Error::PinRequired))
-        ));
-        let t = pin_token(&mut c, Some("4321")).unwrap();
-        let opened = open(&mut c, &h, t.as_ref(), None).unwrap();
-        let v = unlock_opened(&mut d, h.clone(), vec![opened]).unwrap();
-        assert_eq!(v.entries().len(), 1);
-
-        // Another key does not open it; a KEK as "factor" is refused for
-        // every other kind of slot.
-        let mut stranger = MockKey::new(None, Protocol::V1);
-        let mut c = Client::connect(&mut stranger).unwrap();
-        assert!(open(&mut c, &h, None, None).is_err());
-        assert!(matches!(
-            h.open_slot(0, &Factor::Kek(&kek)),
-            Err(Error::WrongFactor)
-        ));
     }
 
     #[test]

@@ -15,6 +15,7 @@ fn main() {
         "qml/AgentPage.qml",
         "qml/AboutPage.qml",
         "qml/ObserverLogPage.qml",
+        "qml/ReaderPage.qml",
     ]))
     // Tray icons (scripts/make_tray_icons.py), next to the QML files:
     // qrc:/qt/qml/org/desfirevault/icons/...
